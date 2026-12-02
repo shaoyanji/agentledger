@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/shaoyanji/agentledger/schema/export-0.1.0.json",
+  "title": "agentledger export document",
+  "description": "A signed, portable P&L ledger. Verify with `agentledger verify --in <file>`.",
+  "type": "object",
+  "required": ["version", "agent", "generated", "entries", "totals", "digest"],
+  "additionalProperties": false,
+  "properties": {
+    "version": { "type": "string", "const": "0.1.0" },
+    "agent": { "type": "string", "minLength": 1 },
+    "chain": { "type": "string" },
+    "account": { "type": "string" },
+    "generated": { "type": "string", "format": "date-time" },
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/entry" }
+    },
+    "totals": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/totals" }
+    },
+    "merkle_root": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "RFC 6962 Merkle root over every entry hash."
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 over the canonical entries+totals payload."
+    },
+    "public_key": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Hex ed25519 public key of the exporter."
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$",
+      "description": "Hex ed25519 signature over the digest."
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": ["seq", "time", "kind", "amount_micros", "currency", "category", "prev_hash", "hash"],
+      "additionalProperties": false,
+      "properties": {
+        "seq": { "type": "integer", "minimum": 0 },
+        "time": { "type": "string", "format": "date-time" },
+        "kind": { "type": "string", "enum": ["cost", "revenue"] },
+        "amount_micros": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Amount in millionths of the currency unit. Never a float."
+        },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3,8}$" },
+        "category": { "type": "string", "minLength": 1 },
+        "memo": { "type": "string" },
+        "ref": { "type": "string" },
+        "prev_hash": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{64})?$",
+          "description": "Hash of the previous entry; empty for the genesis entry."
+        },
+        "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "signature": { "type": "string" }
+      }
+    },
+    "totals": {
+      "type": "object",
+      "required": ["currency", "revenue_micros", "cost_micros", "net_micros", "entries"],
+      "additionalProperties": false,
+      "properties": {
+        "currency": { "type": "string" },
+        "revenue_micros": { "type": "integer", "minimum": 0 },
+        "cost_micros": { "type": "integer", "minimum": 0 },
+        "net_micros": { "type": "integer" },
+        "entries": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}
