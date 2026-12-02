@@ -13,6 +13,14 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+      - name: gofmt
+        run: |
+          out=$(gofmt -l .)
+          if [ -n "$out" ]; then
+            echo "these files are not gofmt'd:"
+            echo "$out"
+            exit 1
+          fi
       - name: vet
         run: go vet ./...
       - name: test
@@ -24,6 +32,31 @@ jobs:
           export AGENTLEDGER_HOME=$(mktemp -d)
           /tmp/agentledger init --agent ci --chain local:ci
           /tmp/agentledger revenue --amount 5 --category payment.in
-          /tmp/agentledger cost --amount 0.25 --category llm.tokens
+          /tmp/agentledger meter --model gpt-4o --in 1000 --out 200 --category llm.tokens
+          /tmp/agentledger meter --cost 0.25 --category tool.call -- true
+          /tmp/agentledger totals
+          /tmp/agentledger anchor
+          /tmp/agentledger verify --receipt $AGENTLEDGER_HOME/anchor.json
+          /tmp/agentledger prove --seq 1 > /dev/null
           /tmp/agentledger export --out $AGENTLEDGER_HOME/pnl.json
           /tmp/agentledger verify --in $AGENTLEDGER_HOME/pnl.json
+      - name: tamper detection
+        run: |
+          export AGENTLEDGER_HOME=$(mktemp -d)
+          /tmp/agentledger init --agent ci --chain local:ci
+          /tmp/agentledger revenue --amount 5 --category payment.in
+          /tmp/agentledger export --out $AGENTLEDGER_HOME/pnl.json
+          python3 - <<'PY'
+          import json, os
+          p = os.path.join(os.environ["AGENTLEDGER_HOME"], "pnl.json")
+          d = json.load(open(p))
+          d["entries"][0]["amount_micros"] = 999_000_000
+          json.dump(d, open(p, "w"))
+          PY
+          if /tmp/agentledger verify --in $AGENTLEDGER_HOME/pnl.json; then
+            echo "FAIL: a tampered export passed verification"
+            exit 1
+          fi
+          echo "tampered export correctly rejected"
+      - name: demo
+        run: make demo

@@ -3,3 +3,5 @@ bin/
 *.out
 .agentledger/
 pnl.json
+anchor.json
+anchors.jsonl
