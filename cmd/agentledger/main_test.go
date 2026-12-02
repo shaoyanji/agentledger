@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
 
 func TestParseAmount(t *testing.T) {
 	cases := []struct {
@@ -64,5 +70,87 @@ func TestAmountRoundTrip(t *testing.T) {
 		if got := formatMicros(m); got != s {
 			t.Errorf("%q round-tripped to %q", s, got)
 		}
+	}
+}
+
+// buildCLI compiles the command once per test and returns its path.
+func buildCLI(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "agentledger")
+	cmd := exec.Command("go", "build", "-o", bin, ".")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build failed: %v\n%s", err, out)
+	}
+	return bin
+}
+
+// TestMeterValidatesCostBeforeRunningTheChild is the regression test for the
+// review finding: a malformed --cost used to be parsed only after the wrapped
+// command had already run, so a command that really spent money was left
+// unmetered. The child must not run at all when --cost is invalid.
+func TestMeterValidatesCostBeforeRunningTheChild(t *testing.T) {
+	bin := buildCLI(t)
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "child-ran")
+
+	cmd := exec.Command(bin, "meter", "--cost", "not-a-number", "--category", "tool.call", "--", "touch", marker)
+	cmd.Env = append(os.Environ(), "AGENTLEDGER_HOME="+dir)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected a non-zero exit for a malformed --cost, got success:\n%s", out)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("the wrapped command ran before --cost was validated")
+	}
+}
+
+func TestMeterRejectsNonPositiveCostBeforeRunningTheChild(t *testing.T) {
+	bin := buildCLI(t)
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "child-ran")
+
+	cmd := exec.Command(bin, "meter", "--cost", "0", "--category", "tool.call", "--", "touch", marker)
+	cmd.Env = append(os.Environ(), "AGENTLEDGER_HOME="+dir)
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("expected a non-zero exit for --cost 0, got success:\n%s", out)
+	}
+	if _, statErr := os.Stat(marker); statErr == nil {
+		t.Fatal("the wrapped command ran before --cost was validated")
+	}
+}
+
+// TestAnchorReceiptDoesNotClaimTheSettlementChain guards the second P2: with a
+// Hedera-configured agent, the receipt used to say chain=hedera even though the
+// root was only written to a local journal.
+func TestAnchorReceiptDoesNotClaimTheSettlementChain(t *testing.T) {
+	bin := buildCLI(t)
+	dir := t.TempDir()
+	env := append(os.Environ(), "AGENTLEDGER_HOME="+dir)
+
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command(bin, args...)
+		cmd.Env = env
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "--agent", "a", "--chain", "hedera:testnet:0.0.1234")
+	run("revenue", "--amount", "5", "--category", "payment.in")
+	run("anchor")
+
+	b, err := os.ReadFile(filepath.Join(dir, "anchor.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec map[string]any
+	if err := json.Unmarshal(b, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if got := rec["chain"]; got != "local" {
+		t.Errorf("receipt chain = %v, want local (the publisher), not the settlement chain", got)
+	}
+	if got := rec["settlement_chain"]; got != "hedera" {
+		t.Errorf("settlement_chain = %v, want hedera", got)
 	}
 }

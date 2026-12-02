@@ -22,10 +22,18 @@ type Receipt struct {
 	Entries int `json:"entries"`
 	// HeadHash is the hash of the last entry, a convenient short commitment.
 	HeadHash string `json:"head_hash,omitempty"`
-	// Chain is the adapter that published the root, e.g. "hedera".
+	// Chain identifies the publisher that recorded the root, e.g. "local" or
+	// "hedera". It describes where the root actually landed, so it must never
+	// be overwritten with the settlement chain the agent is configured for.
 	Chain string `json:"chain"`
-	// Network is the network name, e.g. "hedera-testnet".
+	// Network is the publisher's network, e.g. "hedera-testnet".
 	Network string `json:"network,omitempty"`
+	// SettlementChain is the chain the agent's own account lives on. It is
+	// metadata about the agent, not about where the root was published, and is
+	// kept separate so a local anchor cannot masquerade as an on-chain one.
+	SettlementChain string `json:"settlement_chain,omitempty"`
+	// SettlementNetwork is the settlement chain's network name.
+	SettlementNetwork string `json:"settlement_network,omitempty"`
 	// TxID is the on-chain transaction id, when there is one.
 	TxID string `json:"tx_id,omitempty"`
 	// ExplorerURL is a link a third party can click to see the publication.
@@ -117,7 +125,16 @@ func Journal(dir string) ([]Receipt, error) {
 }
 
 // New builds a receipt for a ledger using a publisher.
+//
+// The ledger is verified before the root is computed. Without that check the
+// root is a commitment to whatever hashes happen to be stored, so an entry
+// whose amount was edited while its hash was left alone would be anchored as
+// if it were authentic. Anchoring a ledger you have not verified publishes a
+// lie with a timestamp on it.
 func New(l *ledger.Ledger, p Publisher) (Receipt, error) {
+	if err := l.Verify(); err != nil {
+		return Receipt{}, fmt.Errorf("anchor: refusing to anchor an unverified ledger: %w", err)
+	}
 	entries := l.Entries()
 	if len(entries) == 0 {
 		return Receipt{}, merkle.ErrEmptyTree
@@ -138,9 +155,18 @@ func New(l *ledger.Ledger, p Publisher) (Receipt, error) {
 	return rec, nil
 }
 
-// Verify checks a receipt against a ledger: the root must recompute from the
-// entries, and the entry count and head hash must agree.
+// Verify checks a receipt against a ledger: the ledger itself must be intact,
+// the root must recompute from the entries, and the entry count and head hash
+// must agree.
+//
+// The ledger is verified first. A receipt is only meaningful if the entries it
+// covers are the entries that were anchored, and a tampered entry keeps its
+// stored hash, so recomputing the root alone would happily confirm a forged
+// ledger.
 func (r *Receipt) Verify(l *ledger.Ledger) error {
+	if err := l.Verify(); err != nil {
+		return fmt.Errorf("%w: ledger is not intact: %w", ErrReceiptMismatch, err)
+	}
 	entries := l.Entries()
 	if r.Entries != len(entries) {
 		return fmt.Errorf("%w: receipt covers %d entries, ledger has %d", ErrReceiptMismatch, r.Entries, len(entries))

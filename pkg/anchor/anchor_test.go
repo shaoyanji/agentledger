@@ -1,6 +1,8 @@
 package anchor
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -174,5 +176,108 @@ func TestVerifyPrefix(t *testing.T) {
 	zero.Entries = 0
 	if err := zero.VerifyPrefix(entries); err == nil {
 		t.Fatal("zero-entry receipt must fail")
+	}
+}
+
+// --- Regression tests for the anchoring review findings -------------------
+
+// tamperAmount rewrites the first entry's amount on disk while leaving its
+// stored hash untouched. This is exactly the corruption the review flagged:
+// the hash chain still looks internally consistent because nothing recomputes
+// the entry hash from its contents.
+func tamperAmount(t *testing.T, path string) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal(b, &entries); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("no entries to tamper with")
+	}
+	entries[0]["amount_micros"] = float64(999_000_000)
+	out, err := json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewRefusesToAnchorTamperedLedger(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ledger.json")
+	l, err := ledger.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := l.Append(ledger.Entry{Kind: ledger.KindCost, Amount: 1_000_000, Currency: "USD", Category: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tamperAmount(t, path)
+	reopened, err := ledger.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := New(reopened, LocalPublisher{Dir: dir}); err == nil {
+		t.Fatal("New anchored a tampered ledger; it must refuse")
+	}
+}
+
+func TestVerifyRejectsReceiptAgainstTamperedLedger(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "ledger.json")
+	l, err := ledger.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := l.Append(ledger.Entry{Kind: ledger.KindCost, Amount: 1_000_000, Currency: "USD", Category: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rec, err := New(l, LocalPublisher{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rec.Verify(l); err != nil {
+		t.Fatalf("clean ledger should verify: %v", err)
+	}
+
+	tamperAmount(t, path)
+	reopened, err := ledger.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := rec.Verify(reopened); err == nil {
+		t.Fatal("Verify accepted a receipt against a tampered ledger; it must reject")
+	}
+}
+
+func TestReceiptKeepsPublisherIdentitySeparateFromSettlement(t *testing.T) {
+	l := newLedger(t, 2)
+	rec, err := New(l, LocalPublisher{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Chain != "local" {
+		t.Errorf("publisher chain = %q, want local", rec.Chain)
+	}
+	// Settlement metadata is a separate field, so a local anchor can never
+	// claim to be an on-chain one.
+	rec.SettlementChain = "hedera"
+	rec.SettlementNetwork = "hedera:testnet:0.0.1234"
+	if rec.Chain != "local" {
+		t.Errorf("settlement metadata overwrote the publisher identity: %q", rec.Chain)
 	}
 }

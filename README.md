@@ -118,12 +118,17 @@ $ agentledger anchor
 anchored 3 entries
   root:     f83c0052b5837c9552d7a2e02147c04a8404befa219871c760dc6402d19dbc5b
   receipt:  ~/.agentledger/anchor.json
-  chain:    hedera
+  anchored: local
+  agent on: hedera
 $ agentledger verify --receipt ~/.agentledger/anchor.json
 ~/.agentledger/anchor.json OK — root f83c0052b583… covers 3 entries
 ```
 
 The receipt proves the ledger head at a point in time: appending or editing afterwards makes it fail. `prove --seq N` emits a Merkle inclusion proof for one entry, which a third party can check against the anchored root without the rest of the ledger.
+
+**Both `anchor` and `verify --receipt` check the ledger before they trust it.** The root is a commitment to the entry hashes, so computing it from a ledger whose contents were edited while the hashes were left alone would publish a forgery with a timestamp on it. `anchor` refuses to publish an unverified ledger, and `verify --receipt` refuses to accept a receipt against one.
+
+`anchored:` names the publisher that recorded the root. `agent on:` is the settlement chain the agent's own account lives on, kept in a separate field (`settlement_chain`) so a local anchor can never be mistaken for an on-chain one.
 
 The v0.1.0 publisher is local (an append-only journal file). It proves the plumbing, not immutability, because anyone who can write the file can rewrite it. A Hedera submitter implements the same `anchor.Publisher` interface.
 
