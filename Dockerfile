@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Multi-stage build of the hosted service. Final image: distroless static,
-# non-root, ~25 MB.
+# non-root, ~50 MB (most of it the Hedera SDK).
 FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod ./
