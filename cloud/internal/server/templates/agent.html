@@ -1,6 +1,6 @@
 {{define "title"}}{{.V.Agent.Name}} · agentledger{{end}}
-{{define "nav"}}{{template "appnav" .chrome}}{{end}}
-{{define "main"}}{{template "flash" .chrome}}<p><a href="/app/o/{{.V.Agent.OrgID}}">← {{.Member.OrgName}}</a></p>
+{{define "nav"}}{{template "appnav" .Chrome}}{{end}}
+{{define "main"}}{{template "flash" .Chrome}}<p><a href="/app/o/{{.V.Agent.OrgID}}">← {{.Member.OrgName}}</a></p>
 <h1>{{.V.Agent.Name}} {{if .V.Pass}}<span class="badge pos">VERIFIED</span>{{else}}<span class="badge neg">VERIFICATION FAILED</span>{{end}}</h1>
 {{if .NewKey}}<div class="panel flash"><strong>New API key — copy it now, it will not be shown again.</strong><pre><code>{{.NewKey}}</code></pre>
 <pre><code>curl -X POST {{"$"}}AGENTLEDGER_URL/v1/entries \

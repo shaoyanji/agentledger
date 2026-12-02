@@ -13,8 +13,8 @@ import (
 	"github.com/shaoyanji/agentledger/pkg/ledger"
 )
 
-// chrome is shared by every dashboard page.
-type chrome struct {
+// Chrome is shared by every dashboard page.
+type Chrome struct {
 	Session store.Session
 	Member  store.Membership
 	Orgs    []store.Membership
@@ -24,10 +24,10 @@ type chrome struct {
 	IsOwner bool
 }
 
-func (s *Server) chrome(r *http.Request) (chrome, error) {
+func (s *Server) chrome(r *http.Request) (Chrome, error) {
 	ss := sessionOf(r.Context())
 	orgs, err := s.store.Memberships(r.Context(), ss.UserID)
-	c := chrome{Session: ss, Orgs: orgs, CSRF: ss.CSRFToken, Flash: r.URL.Query().Get("flash")}
+	c := Chrome{Session: ss, Orgs: orgs, CSRF: ss.CSRFToken, Flash: r.URL.Query().Get("flash")}
 	if m, ok := r.Context().Value(ctxMember).(store.Membership); ok {
 		c.Member, c.IsOwner = m, m.Role == store.RoleOwner
 	}
@@ -69,7 +69,7 @@ type usageView struct {
 }
 
 type orgPage struct {
-	chrome
+	Chrome
 	Org    store.Org
 	Agents []agentRow
 	Keys   []store.APIKey
@@ -125,7 +125,7 @@ func (s *Server) orgPage(w http.ResponseWriter, r *http.Request, status int, mod
 		s.internalError(w, r, err)
 		return
 	}
-	p := orgPage{chrome: c, Org: org, Keys: keys, Usage: u}
+	p := orgPage{Chrome: c, Org: org, Keys: keys, Usage: u}
 	for _, a := range agents {
 		es, err := s.store.AllEntries(r.Context(), orgID, a.ID)
 		if err != nil {
@@ -140,7 +140,9 @@ func (s *Server) orgPage(w http.ResponseWriter, r *http.Request, status int, mod
 	s.render(w, r, status, "org", p)
 }
 
-func (s *Server) handleOrg(w http.ResponseWriter, r *http.Request) { s.orgPage(w, r, http.StatusOK, nil) }
+func (s *Server) handleOrg(w http.ResponseWriter, r *http.Request) {
+	s.orgPage(w, r, http.StatusOK, nil)
+}
 
 func (s *Server) handleCreateAgent(w http.ResponseWriter, r *http.Request) {
 	m := memberOf(r.Context())
@@ -212,7 +214,7 @@ func (s *Server) agentFromPath(w http.ResponseWriter, r *http.Request) (store.Ag
 }
 
 type agentPage struct {
-	chrome
+	Chrome
 	V        *Verification
 	Keys     []store.APIKey
 	NewKey   string
@@ -237,7 +239,7 @@ func (s *Server) agentPage(w http.ResponseWriter, r *http.Request, a store.Agent
 		s.internalError(w, r, err)
 		return
 	}
-	p := agentPage{chrome: c, V: v, NewKey: newKey, Anchors: s.anchorer != nil}
+	p := agentPage{Chrome: c, V: v, NewKey: newKey, Anchors: s.anchorer != nil}
 	for _, k := range all {
 		if k.AgentID == a.ID {
 			p.Keys = append(p.Keys, k)
@@ -336,9 +338,8 @@ func (s *Server) handleAnchorNow(w http.ResponseWriter, r *http.Request) {
 	s.back(w, r, "/app/o/"+a.OrgID+"/agents/"+a.ID, "Anchored "+itoa(an.Receipt.Entries)+" entries ("+an.Receipt.TxID+").")
 }
 
-
 type membersPage struct {
-	chrome
+	Chrome
 	Members []store.Membership
 }
 
@@ -354,7 +355,7 @@ func (s *Server) membersPage(w http.ResponseWriter, r *http.Request, status int,
 		return
 	}
 	c.Error = errMsg
-	s.render(w, r, status, "members", membersPage{chrome: c, Members: ms})
+	s.render(w, r, status, "members", membersPage{Chrome: c, Members: ms})
 }
 
 func (s *Server) handleMembers(w http.ResponseWriter, r *http.Request) {

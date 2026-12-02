@@ -1,6 +1,6 @@
 {{define "title"}}{{.Org.Name}} · agentledger{{end}}
-{{define "nav"}}{{template "appnav" .chrome}}{{end}}
-{{define "main"}}{{template "flash" .chrome}}<h1>{{.Org.Name}} <span class="badge muted">{{.Usage.Plan.Name}}</span> <span class="badge muted">{{.Member.Role}}</span></h1>
+{{define "nav"}}{{template "appnav" .Chrome}}{{end}}
+{{define "main"}}{{template "flash" .Chrome}}<h1>{{.Org.Name}} <span class="badge muted">{{.Usage.Plan.Name}}</span> <span class="badge muted">{{.Member.Role}}</span></h1>
 <div class="grid">
 <div class="panel stat"><div class="k">Entries this month</div><div class="v">{{.Usage.Entries}}{{if .Usage.Plan.EntriesPerMonth}} / {{.Usage.Plan.EntriesPerMonth}}{{end}}</div>{{if .Usage.Plan.EntriesPerMonth}}<div class="bar"><span style="width:{{pct .Usage.EntriesPct}}"></span></div>{{end}}</div>
 <div class="panel stat"><div class="k">Agents</div><div class="v">{{.Usage.Agents}}{{if .Usage.Plan.MaxAgents}} / {{.Usage.Plan.MaxAgents}}{{end}}</div>{{if .Usage.Plan.MaxAgents}}<div class="bar"><span style="width:{{pct .Usage.AgentsPct}}"></span></div>{{end}}</div>

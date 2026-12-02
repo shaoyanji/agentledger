@@ -13,7 +13,7 @@ import (
 )
 
 type billingPage struct {
-	chrome
+	Chrome
 	Org   store.Org
 	Usage usageView
 	Plans []config.Plan
@@ -36,7 +36,7 @@ func (s *Server) handleBilling(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
-	p := billingPage{chrome: c, Org: org, Usage: u, Plans: s.cfg.Plans.Plans}
+	p := billingPage{Chrome: c, Org: org, Usage: u, Plans: s.cfg.Plans.Plans}
 	if sub, err := s.store.SubscriptionFor(r.Context(), org.ID); err == nil {
 		p.Sub = &sub
 	} else if !errors.Is(err, store.ErrNotFound) {

@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	sessionTTL = 14 * 24 * time.Hour
+	sessionTTL        = 14 * 24 * time.Hour
 	ctxSession ctxKey = 100 + iota
 	ctxMember
 )
@@ -59,8 +59,8 @@ func (s *Server) checkPreCSRF(r *http.Request) bool {
 	return err == nil && c.Value != "" && s.sameOrigin(r) && secure.Equal(c.Value, r.PostFormValue("csrf"))
 }
 
-func sessionOf(ctx context.Context) store.Session      { return ctx.Value(ctxSession).(store.Session) }
-func memberOf(ctx context.Context) store.Membership    { return ctx.Value(ctxMember).(store.Membership) }
+func sessionOf(ctx context.Context) store.Session   { return ctx.Value(ctxSession).(store.Session) }
+func memberOf(ctx context.Context) store.Membership { return ctx.Value(ctxMember).(store.Membership) }
 
 // session requires a logged-in browser. State-changing requests must also
 // pass the Origin check and carry the session's CSRF token.

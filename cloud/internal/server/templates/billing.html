@@ -1,6 +1,6 @@
 {{define "title"}}Billing · agentledger{{end}}
-{{define "nav"}}{{template "appnav" .chrome}}{{end}}
-{{define "main"}}{{template "flash" .chrome}}<h1>Billing</h1>
+{{define "nav"}}{{template "appnav" .Chrome}}{{end}}
+{{define "main"}}{{template "flash" .Chrome}}<h1>Billing</h1>
 <div class="grid"><div class="panel stat"><div class="k">Current plan</div><div class="v">{{.Usage.Plan.Name}}</div><div class="muted">{{.Usage.Plan.PriceDisplay}}</div></div>
 <div class="panel stat"><div class="k">Entries this month</div><div class="v">{{.Usage.Entries}}{{if .Usage.Plan.EntriesPerMonth}} / {{.Usage.Plan.EntriesPerMonth}}{{end}}</div></div>
 <div class="panel stat"><div class="k">Agents</div><div class="v">{{.Usage.Agents}}{{if .Usage.Plan.MaxAgents}} / {{.Usage.Plan.MaxAgents}}{{end}}</div></div></div>
