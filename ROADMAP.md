@@ -1,8 +1,8 @@
 # Roadmap
 
-## v0.0.1 — current
+## v0.0.1 — the verifiable core
 
-The verifiable core. A ledger you can hand to a judge.
+A ledger you can hand to a judge.
 
 - [x] hash-chained append-only ledger
 - [x] tamper detection on every entry
@@ -13,40 +13,42 @@ The verifiable core. A ledger you can hand to a judge.
 - [x] `local` and `hedera` chain adapters
 - [x] CLI: init, cost, revenue, totals, export, verify
 
-## v0.1.0 — metering
+## v0.1.0 — metering, anchoring, surfaces (current)
 
-Make recording costs automatic instead of manual.
-
-- [ ] `agentledger meter` — wrap a command, record its wall time and exit code
-- [ ] OpenAI / Anthropic response hooks: tokens in, tokens out, cost per call
-- [ ] generic `--cost-per-1k-tokens` config so any provider works
-- [ ] `agentledger run` — a supervisor that meters every child process
-- [ ] move `internal/` to `pkg/` for external import
-- [ ] JSON Schema for the export document
+- [x] `agentledger meter` — price an LLM call from token counts
+- [x] built-in price table plus `--price-in`/`--price-out` overrides
+- [x] `agentledger meter -- <command>` — run and meter a child process
+- [x] `agentledger anchor` — Merkle root over all entries, anchor receipt
+- [x] `agentledger prove --seq N` — Merkle inclusion proof for one entry
+- [x] verify an anchor receipt offline (`verify --receipt`)
+- [x] HTTP API (`/entries`, `/totals`, `/export`, `/verify`, `/healthz`)
+- [x] static, dependency-free HTML P&L viewer
+- [x] JSON Schema for the export document, kept in sync by a test
+- [x] move `internal/` to `pkg/` for external import
+- [x] per-entry hash and totals cross-check in export verification
 
 ## v0.2.0 — settlement
 
 Actually move money, not just record it.
 
 - [ ] Hedera submitter: create the agent account, submit a transfer, return the tx id
+- [ ] `anchor.Publisher` implementation that submits the root on chain
 - [ ] EVM adapter (viem-style ABI calls, USDC transfers)
 - [ ] reconcile: given a tx id, confirm the amount and counterparty on chain
 - [ ] reject entries whose on-chain reference does not match
 
-## v0.3.0 — anchoring
+## v0.3.0 — deeper metering
 
-Make the ledger head impossible to rewrite after the fact.
-
-- [ ] Merkle root over all entries, anchored on chain at a configurable cadence
-- [ ] `agentledger anchor` — publish the root, store the receipt
-- [ ] `agentledger prove --seq N` — Merkle inclusion proof for one entry
-- [ ] verify an anchor receipt offline
+- [ ] OpenAI / Anthropic response hooks: capture tokens automatically per call
+- [ ] `agentledger run` — a supervisor that meters every child process
+- [ ] price table loaded from a config file, with a `prices` subcommand
+- [ ] budget alerts: fail a command when a category exceeds a threshold
 
 ## v0.4.0 — surfaces
 
-- [ ] HTTP API (`/entries`, `/totals`, `/export`, `/verify`)
-- [ ] static HTML P&L viewer, Nix-built and reproducible
 - [ ] GitHub Action that verifies an exported ledger on every PR
+- [ ] Nix-built, reproducible viewer build
+- [ ] `agentledger verify --batch` for a directory of exports
 
 ## Explicitly out of scope
 

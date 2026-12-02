@@ -1,11 +1,3 @@
-// Command agentledger gives an autonomous agent its own books.
-//
-//	agentledger init      --agent my-agent --chain hedera:testnet:0.0.1234
-//	agentledger cost      --amount 0.0042 --category llm.tokens --memo "gpt call"
-//	agentledger revenue   --amount 12.50 --category payment.in --ref 0.0.1234@1700000000.000000000
-//	agentledger totals
-//	agentledger export    --out pnl.json --sign
-//	agentledger verify    --in pnl.json
 package main
 
 import (
@@ -17,11 +9,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/shaoyanji/agentledger/internal/chain"
-	"github.com/shaoyanji/agentledger/internal/export"
-	"github.com/shaoyanji/agentledger/internal/ledger"
-	"github.com/shaoyanji/agentledger/internal/sign"
+	"github.com/shaoyanji/agentledger/pkg/anchor"
+	"github.com/shaoyanji/agentledger/pkg/api"
+	"github.com/shaoyanji/agentledger/pkg/chain"
+	"github.com/shaoyanji/agentledger/pkg/export"
+	"github.com/shaoyanji/agentledger/pkg/ledger"
+	"github.com/shaoyanji/agentledger/pkg/meter"
+	"github.com/shaoyanji/agentledger/pkg/sign"
 )
 
 const usage = `agentledger — verifiable books for autonomous agents
@@ -34,8 +30,12 @@ Commands:
   cost      Record money the agent spent
   revenue   Record money the agent earned
   totals    Print the running P&L
+  meter     Run a command and record its cost, or price an LLM call
   export    Write a signed, portable ledger document
-  verify    Verify a ledger document or the local ledger
+  verify    Verify a ledger document, a receipt, or the local ledger
+  anchor    Publish the ledger's Merkle root and write a receipt
+  prove     Print a Merkle inclusion proof for one entry
+  serve     Serve the ledger over HTTP with a P&L viewer
 
 Run "agentledger <command> -h" for command flags.
 `
@@ -58,10 +58,18 @@ func main() {
 		err = cmdRecord(args, ledger.KindRevenue)
 	case "totals":
 		err = cmdTotals(args)
+	case "meter":
+		err = cmdMeter(args)
 	case "export":
 		err = cmdExport(args)
 	case "verify":
 		err = cmdVerify(args)
+	case "anchor":
+		err = cmdAnchor(args)
+	case "prove":
+		err = cmdProve(args)
+	case "serve":
+		err = cmdServe(args)
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 		return
@@ -224,6 +232,129 @@ func cmdTotals(args []string) error {
 	return nil
 }
 
+// cmdMeter has two modes:
+//
+//	agentledger meter --model gpt-4o --in 1200 --out 400 --category llm.tokens
+//	agentledger meter --cost 0.0042 --category tool.call -- <command...>
+//
+// The first prices an LLM call from token counts. The second runs a command,
+// records its wall time and exit code, and bills it at --cost when given.
+func cmdMeter(args []string) error {
+	fs := flag.NewFlagSet("meter", flag.ExitOnError)
+	model := fs.String("model", "", "model name to price with the built-in table")
+	inTok := fs.Int64("in", 0, "input tokens (with --model)")
+	outTok := fs.Int64("out", 0, "output tokens (with --model)")
+	priceIn := fs.Int64("price-in", 0, "override: micro-units per million input tokens")
+	priceOut := fs.Int64("price-out", 0, "override: micro-units per million output tokens")
+	cost := fs.String("cost", "", "fixed cost to record for the command, in whole units")
+	category := fs.String("category", "", "category for the entry (required)")
+	currency := fs.String("currency", "USD", "currency code")
+	memo := fs.String("memo", "", "free-text memo")
+	timeout := fs.Duration("timeout", 0, "kill the command after this long (0 = no limit)")
+	dryRun := fs.Bool("dry-run", false, "print what would be recorded, write nothing")
+
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *category == "" {
+		return errors.New("-category is required")
+	}
+	rest := fs.Args()
+
+	// Mode 1: price an LLM call from token counts.
+	if *model != "" || *priceIn != 0 || *priceOut != 0 {
+		if len(rest) > 0 {
+			return errors.New("meter: use either token pricing (--model) or a command, not both")
+		}
+		price := meter.Price{InputPerMTok: *priceIn, OutputPerMTok: *priceOut}
+		if *model != "" && *priceIn == 0 && *priceOut == 0 {
+			p, err := meter.DefaultPrices().Lookup(*model)
+			if err != nil {
+				return err
+			}
+			price = p
+		}
+		micros, err := price.Cost(meter.Usage{InputTokens: *inTok, OutputTokens: *outTok})
+		if err != nil {
+			return err
+		}
+		if micros == 0 {
+			fmt.Println("meter: cost is 0, nothing recorded")
+			return nil
+		}
+		memoText := *memo
+		if memoText == "" {
+			memoText = fmt.Sprintf("%s in=%d out=%d", orDefault(*model, "llm"), *inTok, *outTok)
+		}
+		return recordCost(micros, *category, *currency, memoText, *dryRun)
+	}
+
+	// Mode 2: run a command and meter it.
+	if len(rest) == 0 {
+		return errors.New("meter: give a command after --, or use --model to price an LLM call")
+	}
+
+	// Validate the fixed cost before the child runs. Parsing it afterwards
+	// would mean a typo in --cost leaves a command that really did spend money
+	// unmetered, which is the one failure mode a metering tool must not have.
+	var fixedCost int64
+	if *cost != "" {
+		micros, err := parseAmount(*cost)
+		if err != nil {
+			return fmt.Errorf("meter: --cost: %w", err)
+		}
+		if micros <= 0 {
+			return fmt.Errorf("meter: --cost must be positive, got %q", *cost)
+		}
+		fixedCost = micros
+	}
+
+	res, err := meter.Run(contextBackground(), rest, *timeout)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "meter: exit %d in %s\n", res.ExitCode, res.Duration.Round(time.Millisecond))
+
+	if fixedCost > 0 {
+		memoText := *memo
+		if memoText == "" {
+			memoText = fmt.Sprintf("%s exit=%d dur=%s", rest[0], res.ExitCode, res.Duration.Round(time.Millisecond))
+		}
+		if err := recordCost(fixedCost, *category, *currency, memoText, *dryRun); err != nil {
+			return err
+		}
+	}
+	if !res.Succeeded() {
+		// Propagate the command's failure so a supervisor sees it.
+		os.Exit(res.ExitCode)
+	}
+	return nil
+}
+
+func recordCost(micros int64, category, currency, memo string, dryRun bool) error {
+	if dryRun {
+		fmt.Printf("would record cost %s %s  %s  %s\n", formatMicros(micros), strings.ToUpper(currency), category, memo)
+		return nil
+	}
+	l, err := ledger.Open(ledgerPath())
+	if err != nil {
+		return err
+	}
+	e, err := l.Append(ledger.Entry{
+		Kind:     ledger.KindCost,
+		Amount:   micros,
+		Currency: strings.ToUpper(currency),
+		Category: category,
+		Memo:     memo,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s #%d  %s %s  %s  %s\n",
+		e.Kind, e.Seq, formatMicros(e.Amount), e.Currency, e.Category, e.Hash[:12])
+	return nil
+}
+
 func cmdExport(args []string) error {
 	fs := flag.NewFlagSet("export", flag.ExitOnError)
 	out := fs.String("out", "", "output path (default: stdout)")
@@ -267,8 +398,13 @@ func cmdExport(args []string) error {
 func cmdVerify(args []string) error {
 	fs := flag.NewFlagSet("verify", flag.ExitOnError)
 	in := fs.String("in", "", "ledger document to verify (default: the local ledger)")
+	receipt := fs.String("receipt", "", "anchor receipt to check against the local ledger")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+
+	if *receipt != "" {
+		return verifyReceipt(*receipt)
 	}
 
 	if *in == "" {
@@ -299,10 +435,164 @@ func cmdVerify(args []string) error {
 		return fmt.Errorf("%s failed verification (%d problems)", *in, len(problems))
 	}
 	fmt.Printf("%s OK — %d entries, digest %s…\n", *in, len(doc.Entries), doc.Digest[:12])
+	if doc.MerkleRoot != "" {
+		fmt.Printf("  merkle root %s…\n", doc.MerkleRoot[:12])
+	}
 	for _, t := range doc.Totals {
 		fmt.Printf("  %s net %s (%d entries)\n", t.Currency, formatMicros(t.Net), t.Entries)
 	}
 	return nil
+}
+
+func verifyReceipt(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	rec, err := anchor.Parse(b)
+	if err != nil {
+		return err
+	}
+	l, err := ledger.Open(ledgerPath())
+	if err != nil {
+		return err
+	}
+	if err := rec.Verify(l); err != nil {
+		return err
+	}
+	fmt.Printf("%s OK — root %s… covers %d entries\n", path, rec.Root[:12], rec.Entries)
+	if rec.ExplorerURL != "" {
+		fmt.Printf("  anchored: %s\n", rec.ExplorerURL)
+	}
+	return nil
+}
+
+func cmdAnchor(args []string) error {
+	fs := flag.NewFlagSet("anchor", flag.ExitOnError)
+	out := fs.String("out", "", "write the receipt here (default: alongside the ledger)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	meta, err := loadMeta()
+	if err != nil {
+		return err
+	}
+	l, err := ledger.Open(ledgerPath())
+	if err != nil {
+		return err
+	}
+
+	// The local publisher is the only one that writes anything in v0.1.0. A
+	// Hedera submitter drops in behind the same Publisher interface.
+	pub := anchor.LocalPublisher{Dir: stateDir()}
+	rec, err := anchor.New(l, pub)
+	if err != nil {
+		return err
+	}
+	// The publisher recorded the root locally, so the receipt says "local".
+	// The agent's settlement chain is recorded alongside it as metadata: a
+	// receipt that claimed "hedera" here would assert an on-chain anchor that
+	// never happened.
+	rec.SettlementChain = meta.Chain
+	rec.SettlementNetwork = meta.Network
+
+	b, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	path := *out
+	if path == "" {
+		path = filepath.Join(stateDir(), "anchor.json")
+	}
+	if err := os.WriteFile(path, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("anchored %d entries\n", rec.Entries)
+	fmt.Printf("  root:     %s\n", rec.Root)
+	fmt.Printf("  receipt:  %s\n", path)
+	fmt.Printf("  anchored: %s\n", rec.Chain)
+	if rec.SettlementChain != "" {
+		fmt.Printf("  agent on: %s\n", rec.SettlementChain)
+	}
+	return nil
+}
+
+func cmdProve(args []string) error {
+	fs := flag.NewFlagSet("prove", flag.ExitOnError)
+	seq := fs.Uint64("seq", 0, "sequence number of the entry to prove (required)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if !isFlagSet(fs, "seq") {
+		return errors.New("-seq is required")
+	}
+
+	meta, err := loadMeta()
+	if err != nil {
+		return err
+	}
+	l, err := ledger.Open(ledgerPath())
+	if err != nil {
+		return err
+	}
+	entries := l.Entries()
+	if int(*seq) >= len(entries) {
+		return fmt.Errorf("no entry with seq %d (ledger has %d entries)", *seq, len(entries))
+	}
+	doc, err := export.Build(meta.Agent, meta.Chain, meta.Account, l)
+	if err != nil {
+		return err
+	}
+	p, err := doc.Proof(int(*seq))
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = os.Stdout.Write(append(b, '\n'))
+	return err
+}
+
+func cmdServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	addr := fs.String("addr", "127.0.0.1:8080", "listen address")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	meta, err := loadMeta()
+	if err != nil {
+		return err
+	}
+	srv := api.New(api.Config{
+		Agent:      meta.Agent,
+		Chain:      meta.Chain,
+		Account:    meta.Account,
+		LedgerPath: ledgerPath(),
+		KeyPath:    keyPath(),
+	})
+	fmt.Printf("serving %s on http://%s\n", meta.Agent, *addr)
+	return httpListenAndServe(*addr, srv)
+}
+
+// isFlagSet reports whether name was explicitly provided on the command line.
+func isFlagSet(fs *flag.FlagSet, name string) bool {
+	found := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			found = true
+		}
+	})
+	return found
+}
+
+func orDefault(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
 }
 
 // parseAmount converts a decimal string to micro-units without float error.
