@@ -1,0 +1,24 @@
+{
+  "default_plan": "free",
+  "plans": [
+    {
+      "id": "free",
+      "name": "Free",
+      "price_display": "$0",
+      "description": "For trying agentledger with a couple of agents.",
+      "max_agents": 2,
+      "entries_per_month": 10000
+    },
+    {
+      "id": "pro",
+      "name": "Pro",
+      "price_display": "set by owner",
+      "description": "Flat monthly fee plus metered entries above the included amount.",
+      "stripe_price_id": "price_REPLACE_ME_base",
+      "stripe_metered_price_id": "price_REPLACE_ME_metered",
+      "max_agents": 25,
+      "entries_per_month": 0
+    }
+  ],
+  "stripe_meter_event_name": "agentledger_entries"
+}

@@ -1,0 +1,227 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/shaoyanji/agentledger/pkg/anchor"
+)
+
+// Anchor is a stored receipt.
+type Anchor struct {
+	ID        string
+	OrgID     string
+	AgentID   string
+	Receipt   anchor.Receipt
+	CreatedAt time.Time
+}
+
+// InsertAnchor stores the exact receipt.
+func (s *Store) InsertAnchor(ctx context.Context, orgID, agentID string, r anchor.Receipt) (Anchor, error) {
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return Anchor{}, err
+	}
+	a := Anchor{OrgID: orgID, AgentID: agentID, Receipt: r}
+	err = s.pool.QueryRow(ctx, `INSERT INTO anchors (org_id, agent_id, root, entries, head_hash, chain, network,
+		tx_id, explorer_url, receipt, anchored_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		RETURNING id, created_at`, orgID, agentID, r.Root, r.Entries, r.HeadHash, r.Chain, r.Network, r.TxID,
+		r.ExplorerURL, raw, r.AnchoredAt).Scan(&a.ID, &a.CreatedAt)
+	return a, err
+}
+
+func collectAnchors(rows pgx.Rows) ([]Anchor, error) {
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Anchor, error) {
+		var a Anchor
+		var raw []byte
+		if err := r.Scan(&a.ID, &a.OrgID, &a.AgentID, &raw, &a.CreatedAt); err != nil {
+			return a, err
+		}
+		return a, json.Unmarshal(raw, &a.Receipt)
+	})
+}
+
+// Anchors lists an agent's receipts, newest first.
+func (s *Store) Anchors(ctx context.Context, orgID, agentID string, limit int) ([]Anchor, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, org_id, agent_id, receipt, created_at FROM anchors
+		WHERE org_id = $1 AND agent_id = $2 ORDER BY entries DESC, created_at DESC LIMIT $3`, orgID, agentID, limit)
+	if err != nil {
+		return nil, err
+	}
+	return collectAnchors(rows)
+}
+
+// Anchor returns one receipt of an agent.
+func (s *Store) Anchor(ctx context.Context, orgID, agentID, anchorID string) (Anchor, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, org_id, agent_id, receipt, created_at FROM anchors
+		WHERE org_id = $1 AND agent_id = $2 AND id = $3`, orgID, agentID, anchorID)
+	if err != nil {
+		return Anchor{}, err
+	}
+	as, err := collectAnchors(rows)
+	if err != nil {
+		return Anchor{}, err
+	}
+	if len(as) == 0 {
+		return Anchor{}, ErrNotFound
+	}
+	return as[0], nil
+}
+
+// AnchorCandidate is an agent with entries not yet covered by an anchor.
+type AnchorCandidate struct {
+	OrgID, AgentID string
+	Entries        int64
+}
+
+// AgentsNeedingAnchor finds agents whose chain grew since the last anchor.
+func (s *Store) AgentsNeedingAnchor(ctx context.Context, limit int) ([]AnchorCandidate, error) {
+	rows, err := s.pool.Query(ctx, `SELECT a.org_id, a.id, a.head_seq + 1 FROM agents a
+		WHERE a.head_seq >= 0 AND a.head_seq + 1 > coalesce(
+			(SELECT max(entries) FROM anchors n WHERE n.org_id = a.org_id AND n.agent_id = a.id), 0)
+		ORDER BY a.created_at LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (AnchorCandidate, error) {
+		var c AnchorCandidate
+		err := r.Scan(&c.OrgID, &c.AgentID, &c.Entries)
+		return c, err
+	})
+}
+
+// UsageThisMonth sums a metric for the org's current UTC month.
+func (s *Store) UsageThisMonth(ctx context.Context, orgID, metric string) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `SELECT coalesce(sum(quantity), 0) FROM usage_events
+		WHERE org_id = $1 AND metric = $2 AND occurred_at >= $3`, orgID, metric, MonthStart(s.now())).Scan(&n)
+	return n, err
+}
+
+// UnreportedUsage is pending usage for one org.
+type UnreportedUsage struct {
+	OrgID            string
+	StripeCustomerID string
+	Quantity         int64
+	MaxID            int64
+}
+
+// PendingUsage returns, per org with a Stripe customer and an active
+// subscription, the unreported entry count up to the newest event id.
+func (s *Store) PendingUsage(ctx context.Context, metric string) ([]UnreportedUsage, error) {
+	rows, err := s.pool.Query(ctx, `SELECT u.org_id, o.stripe_customer_id, sum(u.quantity), max(u.id)
+		FROM usage_events u JOIN organizations o ON o.id = u.org_id
+		JOIN subscriptions sub ON sub.org_id = u.org_id AND sub.status IN ('active', 'trialing', 'past_due')
+		WHERE u.reported_at IS NULL AND u.metric = $1 AND o.stripe_customer_id IS NOT NULL
+		GROUP BY u.org_id, o.stripe_customer_id ORDER BY u.org_id`, metric)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (UnreportedUsage, error) {
+		var u UnreportedUsage
+		err := r.Scan(&u.OrgID, &u.StripeCustomerID, &u.Quantity, &u.MaxID)
+		return u, err
+	})
+}
+
+// MarkUsageReported stamps an org's events up to maxID with reportID.
+// usage_events.quantity is never changed; only report bookkeeping is.
+func (s *Store) MarkUsageReported(ctx context.Context, orgID, metric string, maxID int64, reportID string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE usage_events SET reported_at = $5, report_id = $4
+		WHERE org_id = $1 AND metric = $2 AND id <= $3 AND reported_at IS NULL`, orgID, metric, maxID, reportID, s.now())
+	return err
+}
+
+// Subscription mirrors a Stripe subscription.
+type Subscription struct {
+	OrgID                string
+	StripeSubscriptionID string
+	StripeCustomerID     string
+	Plan                 string
+	Status               string
+	CurrentPeriodEnd     *time.Time
+	CancelAtPeriodEnd    bool
+	EventAt              time.Time
+}
+
+// Active reports whether the subscription entitles the org to its plan.
+func (s Subscription) Active() bool {
+	switch s.Status {
+	case "active", "trialing", "past_due":
+		return true
+	}
+	return false
+}
+
+// ApplySubscription upserts the mirror and the org plan, ignoring events
+// older than the last one applied (Stripe does not guarantee ordering).
+func (s *Store) ApplySubscription(ctx context.Context, sub Subscription, fallbackPlan string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO subscriptions (org_id, stripe_subscription_id, stripe_customer_id, plan, status,
+			current_period_end, cancel_at_period_end, last_event_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			ON CONFLICT (org_id) DO UPDATE SET stripe_subscription_id = excluded.stripe_subscription_id,
+				stripe_customer_id = excluded.stripe_customer_id, plan = excluded.plan, status = excluded.status,
+				current_period_end = excluded.current_period_end, cancel_at_period_end = excluded.cancel_at_period_end,
+				last_event_at = excluded.last_event_at, updated_at = excluded.updated_at
+			WHERE subscriptions.last_event_at <= excluded.last_event_at`,
+			sub.OrgID, sub.StripeSubscriptionID, sub.StripeCustomerID, sub.Plan, sub.Status,
+			sub.CurrentPeriodEnd, sub.CancelAtPeriodEnd, sub.EventAt, s.now())
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		plan := fallbackPlan
+		if sub.Active() {
+			plan = sub.Plan
+		}
+		_, err = tx.Exec(ctx, `UPDATE organizations SET plan = $2 WHERE id = $1`, sub.OrgID, plan)
+		return err
+	})
+}
+
+// SubscriptionFor returns the org's subscription mirror.
+func (s *Store) SubscriptionFor(ctx context.Context, orgID string) (Subscription, error) {
+	var sub Subscription
+	err := s.pool.QueryRow(ctx, `SELECT org_id, stripe_subscription_id, stripe_customer_id, plan, status,
+		current_period_end, cancel_at_period_end, last_event_at FROM subscriptions WHERE org_id = $1`, orgID).
+		Scan(&sub.OrgID, &sub.StripeSubscriptionID, &sub.StripeCustomerID, &sub.Plan, &sub.Status,
+			&sub.CurrentPeriodEnd, &sub.CancelAtPeriodEnd, &sub.EventAt)
+	return sub, notFound(err)
+}
+
+// RecordWebhookEvent returns false if the event id was already processed.
+func (s *Store) RecordWebhookEvent(ctx context.Context, id, typ string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `INSERT INTO webhook_events (id, type) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, typ)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// ForgetWebhookEvent removes a dedupe row so Stripe's retry is processed
+// after a handler failure.
+func (s *Store) ForgetWebhookEvent(ctx context.Context, id string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM webhook_events WHERE id = $1`, id)
+	return err
+}
+
+// TryAdvisoryLock runs fn only if this process wins the named lock.
+func (s *Store) TryAdvisoryLock(ctx context.Context, key int64, fn func(context.Context) error) (bool, error) {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Release()
+	var ok bool
+	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&ok); err != nil || !ok {
+		return false, err
+	}
+	defer conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, key) //nolint:errcheck
+	return true, fn(ctx)
+}

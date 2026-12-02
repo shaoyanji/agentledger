@@ -138,3 +138,41 @@ func TestJournalMissingIsEmpty(t *testing.T) {
 		t.Fatalf("expected no receipts, got %d", len(got))
 	}
 }
+
+func TestVerifyPrefix(t *testing.T) {
+	l := newLedger(t, 3)
+	rec, err := New(l, LocalPublisher{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := l.Append(ledger.Entry{Kind: ledger.KindCost, Amount: 5, Currency: "USD", Category: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries := l.Entries()
+	if err := rec.VerifyPrefix(entries); err != nil {
+		t.Fatalf("old receipt should verify against prefix: %v", err)
+	}
+	if err := rec.Verify(l); err == nil {
+		t.Fatal("exact-head Verify must still reject a grown ledger")
+	}
+	if err := rec.VerifyPrefix(entries[:2]); err == nil {
+		t.Fatal("receipt longer than document must fail")
+	}
+	tampered := append([]ledger.Entry(nil), entries...)
+	tampered[1].Amount = 999
+	if err := rec.VerifyPrefix(tampered); err == nil {
+		t.Fatal("tampered prefix must fail")
+	}
+	bad := rec
+	bad.Root = "00" + rec.Root[2:]
+	if err := bad.VerifyPrefix(entries); err == nil {
+		t.Fatal("wrong root must fail")
+	}
+	zero := rec
+	zero.Entries = 0
+	if err := zero.VerifyPrefix(entries); err == nil {
+		t.Fatal("zero-entry receipt must fail")
+	}
+}
