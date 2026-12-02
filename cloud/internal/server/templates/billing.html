@@ -1,0 +1,13 @@
+{{define "title"}}Billing · agentledger{{end}}
+{{define "nav"}}{{template "appnav" .chrome}}{{end}}
+{{define "main"}}{{template "flash" .chrome}}<h1>Billing</h1>
+<div class="grid"><div class="panel stat"><div class="k">Current plan</div><div class="v">{{.Usage.Plan.Name}}</div><div class="muted">{{.Usage.Plan.PriceDisplay}}</div></div>
+<div class="panel stat"><div class="k">Entries this month</div><div class="v">{{.Usage.Entries}}{{if .Usage.Plan.EntriesPerMonth}} / {{.Usage.Plan.EntriesPerMonth}}{{end}}</div></div>
+<div class="panel stat"><div class="k">Agents</div><div class="v">{{.Usage.Agents}}{{if .Usage.Plan.MaxAgents}} / {{.Usage.Plan.MaxAgents}}{{end}}</div></div></div>
+{{with .Sub}}<div class="panel"><dl class="kv"><dt>Subscription</dt><dd>{{.Status}}{{if .CancelAtPeriodEnd}} (cancels at period end){{end}}</dd><dt>Period ends</dt><dd>{{tsp .CurrentPeriodEnd}}</dd></dl></div>{{end}}
+<p class="muted">Usage is metered from this service's own usage_events table: one event per appended entry; retried (idempotent) entries are never counted.</p>
+{{if not .Usage.BillingReady}}<div class="panel muted">Billing is not configured on this server (no STRIPE_SECRET_KEY).</div>
+{{else if .IsOwner}}<h2>Plans</h2><div class="grid">{{range .Plans}}<div class="panel"><strong>{{.Name}}</strong> <span class="muted">{{.PriceDisplay}}</span>
+<p>{{if .MaxAgents}}{{.MaxAgents}} agents{{else}}Unlimited agents{{end}} · {{if .EntriesPerMonth}}{{.EntriesPerMonth}} entries/month{{else}}unlimited entries{{end}}</p>
+{{if and .Paid (ne .ID $.Org.Plan)}}<form method="post" action="/app/o/{{$.Org.ID}}/billing/checkout"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="plan" value="{{.ID}}"><button class="primary">Choose {{.Name}}</button></form>{{end}}</div>{{end}}</div>
+{{if .Org.StripeCustomerID}}<form method="post" action="/app/o/{{.Org.ID}}/billing/portal"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>Manage billing in Stripe</button></form>{{end}}{{end}}{{end}}

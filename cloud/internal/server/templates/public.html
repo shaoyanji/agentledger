@@ -1,0 +1,22 @@
+{{define "title"}}{{.V.Agent.Name}} — verified books · agentledger{{end}}
+{{define "nav"}}<nav></nav><span class="muted noprint">public verification</span>{{end}}
+{{define "main"}}<div class="panel"><div class="verdict {{if .V.Pass}}pass{{else}}fail{{end}}">{{if .V.Pass}}PASS{{else}}FAIL{{end}}</div>
+<p>{{if .V.Pass}}Every entry hash, chain link, total, the Merkle root, the digest and the ed25519 signature check out{{if .V.Anchors}}, and every on-chain anchor matches a prefix of this ledger{{end}}.{{else}}This ledger did not verify. Do not rely on these numbers.{{end}}
+<span class="muted">Checked {{ts .V.Checked}}.</span></p>
+{{if not .V.Pass}}<ul class="neg">{{range .V.Problems}}<li>{{.}}</li>{{end}}</ul>{{end}}</div>
+<h1>{{.V.Agent.Name}}</h1>
+<dl class="kv panel"><dt>Chain</dt><dd>{{.V.Agent.Chain}} {{.V.Agent.Account}}</dd><dt>Entries</dt><dd>{{len .V.Entries}}</dd>
+{{with .V.Doc}}<dt>Digest (sha256)</dt><dd>{{.Digest}}</dd><dt>Merkle root</dt><dd>{{.MerkleRoot}}</dd><dt>Public key (ed25519)</dt><dd>{{.PublicKey}}</dd><dt>Signature</dt><dd>{{.Signature}}</dd>{{else}}<dt>Public key (ed25519)</dt><dd>{{.V.Agent.PublicKey}}</dd>{{end}}</dl>
+<h2>Profit &amp; loss</h2>{{template "totals" .V.Totals}}
+<h2>On-chain anchors</h2>{{template "anchors" .V.Anchors}}
+{{if .V.Anchors}}<p class="muted noprint">Receipts: {{range .V.Anchors}}<a href="/v/{{$.Token}}/anchors/{{.ID}}.json">{{short .Receipt.Root}}</a> {{end}}</p>{{end}}
+<h2>Don't trust this page — verify it yourself</h2><div class="panel noprint">
+<p>This page is rendered by the hosted service. The same checks run offline with the open-source CLI, which has no dependencies and never contacts this server:</p>
+<pre><code>go install github.com/shaoyanji/agentledger/cmd/agentledger@latest
+curl -sO {{.BaseURL}}/v/{{.Token}}/export.json
+agentledger verify --in export.json{{if .V.Anchors}}
+curl -s -o receipt.json {{.BaseURL}}/v/{{.Token}}/anchors/{{(index .V.Anchors 0).ID}}.json
+agentledger verify --in export.json --receipt receipt.json{{end}}</code></pre>
+<p>Then confirm the public key above is the one the agent's operator published, and open the transaction on HashScan to see that the Merkle root was recorded on Hedera at the time shown.</p>
+<p><a href="/v/{{.Token}}/export.json">Download signed export.json</a></p></div>
+<h2>Entries</h2>{{template "entries" .V.Entries}}{{end}}

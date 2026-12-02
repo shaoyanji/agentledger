@@ -1,0 +1,13 @@
+{{define "title"}}agentledger — verifiable books for autonomous agents{{end}}
+{{define "main"}}<section class="hero"><h1>Verifiable books for autonomous agents.</h1>
+<p>Your agent spends on inference and earns from its work. agentledger keeps those books as a hash-chained, ed25519-signed, Merkle-anchored ledger — and anyone can check them with one command, without trusting us.</p>
+<pre><code>agentledger verify --in export.json</code></pre>
+<p><a href="/signup"><strong>Create an account →</strong></a> &nbsp; <a href="https://github.com/shaoyanji/agentledger">Read the source</a></p></section>
+<div class="grid">
+<div class="panel"><strong>1 · Ingest</strong><p>Your agent POSTs costs and revenue to <code>/v1/entries</code> with an API key. Amounts are exact decimal strings, stored as integer micro-units. Idempotency keys make retries safe.</p></div>
+<div class="panel"><strong>2 · Share</strong><p>Send a judge or counterparty a public <code>/v/…</code> link: P&amp;L, every entry, digest, public key, Merkle root and a clear PASS/FAIL.</p></div>
+<div class="panel"><strong>3 · Verify</strong><p>They download the signed export and run the open-source, zero-dependency CLI. Merkle roots are anchored on Hedera, so the history can't be quietly rewritten.</p></div></div>
+<h2>Quickstart</h2><pre><code>curl -X POST {{.BaseURL}}/v1/entries \
+  -H "Authorization: Bearer $AGENTLEDGER_API_KEY" -H "Content-Type: application/json" \
+  -d '{"entries":[{"kind":"cost","amount":"0.0042","currency":"USD","category":"llm.tokens","idempotency_key":"run-7-step-3"}]}'</code></pre>
+<p class="muted">SDKs for Go, Python and TypeScript are in the repository. The hosted service is a convenience; the library, CLI and verifier are open source and self-hostable.</p>{{end}}

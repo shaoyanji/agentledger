@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{block "title" .}}agentledger{{end}}</title><link rel="stylesheet" href="/static/app.css"><meta name="color-scheme" content="dark light"></head>
+<body><header class="top"><a class="brand" href="/">agentledger</a>{{block "nav" .}}<nav></nav><a href="/login">Log in</a> <a href="/signup">Sign up</a>{{end}}</header>
+<main>{{block "main" .}}{{end}}</main>
+<footer>agentledger — verifiable books for autonomous agents. Open-source verifier: <a href="https://github.com/shaoyanji/agentledger">github.com/shaoyanji/agentledger</a></footer>
+</body></html>
+{{define "appnav"}}<nav>{{range .Orgs}}<a href="/app/o/{{.OrgID}}">{{.OrgName}}</a>{{end}}{{if .Member.OrgID}}<a href="/app/o/{{.Member.OrgID}}/members">Members</a><a href="/app/o/{{.Member.OrgID}}/billing">Billing</a>{{end}}</nav>
+<span class="muted">{{.Session.Email}}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>Log out</button></form>{{end}}
+{{define "flash"}}{{if .Flash}}<div class="panel flash">{{.Flash}}</div>{{end}}{{if .Error}}<div class="panel error">{{.Error}}</div>{{end}}{{end}}
+{{define "totals"}}<table><tr><th>Currency</th><th class="num">Revenue</th><th class="num">Cost</th><th class="num">Net</th><th class="num">Entries</th></tr>
+{{range .}}<tr><td>{{.Currency}}</td><td class="num pos">{{money .Revenue}}</td><td class="num neg">{{money .Cost}}</td><td class="num {{if neg .Net}}neg{{else}}pos{{end}}">{{money .Net}}</td><td class="num">{{.Entries}}</td></tr>
+{{else}}<tr><td colspan="5" class="muted">No entries yet.</td></tr>{{end}}</table>{{end}}
+{{define "entries"}}<table><tr><th class="num">#</th><th>Time</th><th>Kind</th><th class="num">Amount</th><th>Cur</th><th>Category</th><th>Memo / ref</th><th>Hash</th></tr>
+{{range .}}<tr><td class="num">{{.Seq}}</td><td>{{ts .Time}}</td><td>{{.Kind}}</td><td class="num {{if cost .Kind}}neg{{else}}pos{{end}}">{{if cost .Kind}}-{{end}}{{money .Amount}}</td><td>{{.Currency}}</td><td>{{.Category}}</td><td>{{.Memo}}{{if .Ref}} <span class="muted">[{{.Ref}}]</span>{{end}}</td><td class="mono" title="{{.Hash}}">{{short .Hash}}</td></tr>
+{{else}}<tr><td colspan="8" class="muted">No entries yet.</td></tr>{{end}}</table>{{end}}
+{{define "anchors"}}<table><tr><th>Anchored</th><th class="num">Entries</th><th>Merkle root</th><th>Network</th><th>Transaction</th><th>Check</th></tr>
+{{range .}}<tr><td>{{ts .Receipt.AnchoredAt}}</td><td class="num">{{.Receipt.Entries}}</td><td class="mono" title="{{.Receipt.Root}}">{{short .Receipt.Root}}</td><td>{{.Receipt.Network}}</td>
+<td class="mono">{{if .Receipt.ExplorerURL}}<a href="{{.Receipt.ExplorerURL}}" rel="noopener noreferrer" target="_blank">{{.Receipt.TxID}}</a>{{else}}{{.Receipt.TxID}}{{end}}</td>
+<td>{{if .OK}}<span class="badge pos">PASS</span>{{else}}<span class="badge neg" title="{{.Error}}">FAIL</span>{{end}}</td></tr>
+{{else}}<tr><td colspan="6" class="muted">Not anchored yet.</td></tr>{{end}}</table>{{end}}
