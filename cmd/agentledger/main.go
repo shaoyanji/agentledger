@@ -293,22 +293,34 @@ func cmdMeter(args []string) error {
 	if len(rest) == 0 {
 		return errors.New("meter: give a command after --, or use --model to price an LLM call")
 	}
+
+	// Validate the fixed cost before the child runs. Parsing it afterwards
+	// would mean a typo in --cost leaves a command that really did spend money
+	// unmetered, which is the one failure mode a metering tool must not have.
+	var fixedCost int64
+	if *cost != "" {
+		micros, err := parseAmount(*cost)
+		if err != nil {
+			return fmt.Errorf("meter: --cost: %w", err)
+		}
+		if micros <= 0 {
+			return fmt.Errorf("meter: --cost must be positive, got %q", *cost)
+		}
+		fixedCost = micros
+	}
+
 	res, err := meter.Run(contextBackground(), rest, *timeout)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stderr, "meter: exit %d in %s\n", res.ExitCode, res.Duration.Round(time.Millisecond))
 
-	if *cost != "" {
-		micros, err := parseAmount(*cost)
-		if err != nil {
-			return err
-		}
+	if fixedCost > 0 {
 		memoText := *memo
 		if memoText == "" {
 			memoText = fmt.Sprintf("%s exit=%d dur=%s", rest[0], res.ExitCode, res.Duration.Round(time.Millisecond))
 		}
-		if err := recordCost(micros, *category, *currency, memoText, *dryRun); err != nil {
+		if err := recordCost(fixedCost, *category, *currency, memoText, *dryRun); err != nil {
 			return err
 		}
 	}
@@ -495,8 +507,12 @@ func cmdAnchor(args []string) error {
 	if err != nil {
 		return err
 	}
-	rec.Chain = meta.Chain
-	rec.Network = meta.Network
+	// The publisher recorded the root locally, so the receipt says "local".
+	// The agent's settlement chain is recorded alongside it as metadata: a
+	// receipt that claimed "hedera" here would assert an on-chain anchor that
+	// never happened.
+	rec.SettlementChain = meta.Chain
+	rec.SettlementNetwork = meta.Network
 
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
@@ -512,7 +528,10 @@ func cmdAnchor(args []string) error {
 	fmt.Printf("anchored %d entries\n", rec.Entries)
 	fmt.Printf("  root:     %s\n", rec.Root)
 	fmt.Printf("  receipt:  %s\n", path)
-	fmt.Printf("  chain:    %s\n", rec.Chain)
+	fmt.Printf("  anchored: %s\n", rec.Chain)
+	if rec.SettlementChain != "" {
+		fmt.Printf("  agent on: %s\n", rec.SettlementChain)
+	}
 	return nil
 }
 
