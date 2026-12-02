@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: vet
+        run: go vet ./...
+      - name: test
+        run: go test -race ./...
+      - name: build
+        run: go build -o /tmp/agentledger ./cmd/agentledger
+      - name: end-to-end
+        run: |
+          export AGENTLEDGER_HOME=$(mktemp -d)
+          /tmp/agentledger init --agent ci --chain local:ci
+          /tmp/agentledger revenue --amount 5 --category payment.in
+          /tmp/agentledger cost --amount 0.25 --category llm.tokens
+          /tmp/agentledger export --out $AGENTLEDGER_HOME/pnl.json
+          /tmp/agentledger verify --in $AGENTLEDGER_HOME/pnl.json
