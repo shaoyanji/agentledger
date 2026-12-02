@@ -147,6 +147,7 @@ type Subscription struct {
 	Status               string
 	CurrentPeriodEnd     *time.Time
 	CancelAtPeriodEnd    bool
+	StartedAt            *time.Time
 	EventAt              time.Time
 }
 
@@ -164,17 +165,26 @@ func (s Subscription) Active() bool {
 func (s *Store) ApplySubscription(ctx context.Context, sub Subscription, fallbackPlan string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `INSERT INTO subscriptions (org_id, stripe_subscription_id, stripe_customer_id, plan, status,
-			current_period_end, cancel_at_period_end, last_event_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			current_period_end, cancel_at_period_end, last_event_at, updated_at, started_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			ON CONFLICT (org_id) DO UPDATE SET stripe_subscription_id = excluded.stripe_subscription_id,
 				stripe_customer_id = excluded.stripe_customer_id, plan = excluded.plan, status = excluded.status,
 				current_period_end = excluded.current_period_end, cancel_at_period_end = excluded.cancel_at_period_end,
-				last_event_at = excluded.last_event_at, updated_at = excluded.updated_at
+				last_event_at = excluded.last_event_at, updated_at = excluded.updated_at,
+				started_at = excluded.started_at
 			WHERE subscriptions.last_event_at <= excluded.last_event_at`,
 			sub.OrgID, sub.StripeSubscriptionID, sub.StripeCustomerID, sub.Plan, sub.Status,
-			sub.CurrentPeriodEnd, sub.CancelAtPeriodEnd, sub.EventAt, s.now())
+			sub.CurrentPeriodEnd, sub.CancelAtPeriodEnd, sub.EventAt, s.now(), sub.StartedAt)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
+		}
+		if sub.Active() && sub.StartedAt != nil {
+			// Usage from before the subscription started was covered by the
+			// free tier and is never billed.
+			if _, err := tx.Exec(ctx, `UPDATE usage_events SET reported_at = $3, report_id = 'pre-subscription'
+				WHERE org_id = $1 AND reported_at IS NULL AND occurred_at < $2`, sub.OrgID, *sub.StartedAt, s.now()); err != nil {
+				return err
+			}
 		}
 		plan := fallbackPlan
 		if sub.Active() {

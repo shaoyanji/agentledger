@@ -100,3 +100,10 @@ func TestEqual(t *testing.T) {
 		t.Fatal("Equal broken")
 	}
 }
+
+func TestUUID(t *testing.T) {
+	u := UUID()
+	if len(u) != 36 || u[14] != '4' || !strings.ContainsAny(u[19:20], "89ab") || u == UUID() {
+		t.Fatalf("bad uuid %q", u)
+	}
+}
