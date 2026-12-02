@@ -1,0 +1,11 @@
+[project]
+name = "agentledger-client"
+version = "0.1.0"
+description = "Thin ingest client for agentledger: verifiable books for autonomous agents"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = []
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

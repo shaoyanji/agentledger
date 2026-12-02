@@ -1,0 +1,16 @@
+{
+  "name": "@agentledger/client",
+  "version": "0.1.0",
+  "description": "Thin ingest client for agentledger: verifiable books for autonomous agents",
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test --experimental-strip-types test/*.test.ts"
+  },
+  "devDependencies": { "typescript": "^5.6.0" }
+}
