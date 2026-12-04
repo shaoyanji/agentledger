@@ -104,37 +104,42 @@ func (s *Store) UsageThisMonth(ctx context.Context, orgID, metric string) (int64
 	return n, err
 }
 
-// UnreportedUsage is pending usage for one org.
-type UnreportedUsage struct {
+// UsageEvent is one billable usage row not yet sent to Stripe.
+type UsageEvent struct {
+	ID               int64
 	OrgID            string
 	StripeCustomerID string
 	Quantity         int64
-	MaxID            int64
+	OccurredAt       time.Time
 }
 
-// PendingUsage returns, per org with a Stripe customer and an active
-// subscription, the unreported entry count up to the newest event id.
-func (s *Store) PendingUsage(ctx context.Context, metric string) ([]UnreportedUsage, error) {
-	rows, err := s.pool.Query(ctx, `SELECT u.org_id, o.stripe_customer_id, sum(u.quantity), max(u.id)
+// PendingUsage returns up to limit billable, unreported events, oldest
+// first. Each row is reported on its own with its own time and a stable
+// identifier, so retries and late-committing rows can never be counted twice
+// or skipped, and usage lands in the billing period it happened in.
+func (s *Store) PendingUsage(ctx context.Context, metric string, limit int) ([]UsageEvent, error) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	rows, err := s.pool.Query(ctx, `SELECT u.id, u.org_id, o.stripe_customer_id, u.quantity, u.occurred_at
 		FROM usage_events u JOIN organizations o ON o.id = u.org_id
-		JOIN subscriptions sub ON sub.org_id = u.org_id AND sub.status IN ('active', 'trialing', 'past_due')
-		WHERE u.reported_at IS NULL AND u.metric = $1 AND o.stripe_customer_id IS NOT NULL
-		GROUP BY u.org_id, o.stripe_customer_id ORDER BY u.org_id`, metric)
+		WHERE u.billable AND u.reported_at IS NULL AND u.metric = $1 AND o.stripe_customer_id IS NOT NULL
+		ORDER BY u.id LIMIT $2`, metric, limit)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (UnreportedUsage, error) {
-		var u UnreportedUsage
-		err := r.Scan(&u.OrgID, &u.StripeCustomerID, &u.Quantity, &u.MaxID)
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (UsageEvent, error) {
+		var u UsageEvent
+		err := r.Scan(&u.ID, &u.OrgID, &u.StripeCustomerID, &u.Quantity, &u.OccurredAt)
 		return u, err
 	})
 }
 
-// MarkUsageReported stamps an org's events up to maxID with reportID.
+// MarkUsageReported stamps one event with the identifier it was sent under.
 // usage_events.quantity is never changed; only report bookkeeping is.
-func (s *Store) MarkUsageReported(ctx context.Context, orgID, metric string, maxID int64, reportID string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE usage_events SET reported_at = $5, report_id = $4
-		WHERE org_id = $1 AND metric = $2 AND id <= $3 AND reported_at IS NULL`, orgID, metric, maxID, reportID, s.now())
+func (s *Store) MarkUsageReported(ctx context.Context, id int64, reportID string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE usage_events SET reported_at = $3, report_id = $2
+		WHERE id = $1 AND reported_at IS NULL`, id, reportID, s.now())
 	return err
 }
 
@@ -177,14 +182,6 @@ func (s *Store) ApplySubscription(ctx context.Context, sub Subscription, fallbac
 			sub.CurrentPeriodEnd, sub.CancelAtPeriodEnd, sub.EventAt, s.now(), sub.StartedAt)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
-		}
-		if sub.Active() && sub.StartedAt != nil {
-			// Usage from before the subscription started was covered by the
-			// free tier and is never billed.
-			if _, err := tx.Exec(ctx, `UPDATE usage_events SET reported_at = $3, report_id = 'pre-subscription'
-				WHERE org_id = $1 AND reported_at IS NULL AND occurred_at < $2`, sub.OrgID, *sub.StartedAt, s.now()); err != nil {
-				return err
-			}
 		}
 		plan := fallbackPlan
 		if sub.Active() {

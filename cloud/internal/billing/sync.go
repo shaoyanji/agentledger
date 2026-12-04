@@ -60,28 +60,28 @@ func ApplyEvent(ctx context.Context, s *store.Store, plans *config.Plans, ev Eve
 // usageLock is the advisory lock key for the usage reporter.
 const usageLock = 0x61676c75 // "aglu"
 
-// ReportUsage sends unreported usage_events to Stripe, one meter event per
-// org, and marks them reported. The identifier is derived from the org and
-// the newest event id, so a crash between send and mark resends the same
-// identifier and Stripe drops the duplicate.
+// ReportUsage sends billable, unreported usage_events to Stripe, one meter
+// event per row, timestamped when the usage happened. The identifier is
+// derived from the row id alone, so a crash between send and mark resends
+// the same identifier and Stripe drops the duplicate.
 func ReportUsage(ctx context.Context, s *store.Store, c Client, eventName string) (int, error) {
 	if eventName == "" {
 		return 0, nil
 	}
 	sent := 0
 	_, err := s.TryAdvisoryLock(ctx, usageLock, func(ctx context.Context) error {
-		pending, err := s.PendingUsage(ctx, store.MetricEntries)
+		pending, err := s.PendingUsage(ctx, store.MetricEntries, 1000)
 		if err != nil {
 			return err
 		}
 		var errs []error
 		for _, u := range pending {
-			id := fmt.Sprintf("agentledger-%s-%d", u.OrgID, u.MaxID)
-			if err := c.ReportUsage(ctx, eventName, u.StripeCustomerID, u.Quantity, id, s.Now()); err != nil {
+			id := fmt.Sprintf("agentledger-usage-%d", u.ID)
+			if err := c.ReportUsage(ctx, eventName, u.StripeCustomerID, u.Quantity, id, u.OccurredAt); err != nil {
 				errs = append(errs, err)
 				continue
 			}
-			if err := s.MarkUsageReported(ctx, u.OrgID, store.MetricEntries, u.MaxID, id); err != nil {
+			if err := s.MarkUsageReported(ctx, u.ID, id); err != nil {
 				errs = append(errs, err)
 				continue
 			}

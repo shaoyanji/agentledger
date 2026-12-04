@@ -211,8 +211,10 @@ func (s *Store) AppendEntries(ctx context.Context, orgID, agentID, keyID string,
 			out[i] = AppendResult{Entry: sealed, IdempotencyKey: e.IdempotencyKey}
 		}
 		batch.Queue(`UPDATE agents SET head_seq = $3, head_hash = $4 WHERE org_id = $1 AND id = $2`, orgID, agentID, headSeq, headHash)
-		batch.Queue(`INSERT INTO usage_events (org_id, agent_id, api_key_id, metric, quantity, occurred_at)
-			VALUES ($1, $2, $3, $4, $5, $6)`, orgID, agentID, keyRef, MetricEntries, fresh, now)
+		batch.Queue(`INSERT INTO usage_events (org_id, agent_id, api_key_id, metric, quantity, occurred_at, billable)
+			SELECT $1, $2, $3, $4, $5, $6, EXISTS (SELECT 1 FROM subscriptions
+				WHERE org_id = $1 AND status IN ('active', 'trialing', 'past_due'))`,
+			orgID, agentID, keyRef, MetricEntries, fresh, now)
 		return tx.SendBatch(ctx, batch).Close()
 	})
 	if err != nil {
