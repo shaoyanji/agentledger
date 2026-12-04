@@ -83,7 +83,7 @@ const usageLock = 0x61676c75 // "aglu"
 
 // ReportUsage sends billable, unreported usage_events to Stripe, one meter
 // event per row, timestamped when the usage happened. The identifier is
-// derived from the row id alone, so a crash between send and mark resends
+// derived from the org and row ids alone, so a crash between send and mark resends
 // the same identifier and Stripe drops the duplicate.
 func ReportUsage(ctx context.Context, s *store.Store, c Client, eventName string) (int, error) {
 	if eventName == "" {
@@ -97,7 +97,9 @@ func ReportUsage(ctx context.Context, s *store.Store, c Client, eventName string
 		}
 		var errs []error
 		for _, u := range pending {
-			id := fmt.Sprintf("agentledger-usage-%d", u.ID)
+			// The org id is a random UUID, so identifiers stay unique even
+			// when several installations share one Stripe account.
+			id := fmt.Sprintf("agentledger-usage-%s-%d", u.OrgID, u.ID)
 			if err := c.ReportUsage(ctx, eventName, u.StripeCustomerID, u.Quantity, id, u.OccurredAt); err != nil {
 				errs = append(errs, err)
 				continue

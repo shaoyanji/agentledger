@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -191,5 +192,21 @@ func TestApplyEventUsesCurrentSubscriptionState(t *testing.T) {
 	bad.Data.Object = []byte(`{"id":"sub_1","customer":"cus_other","status":"active"}`)
 	if err := ApplyEvent(ctx, s, fake, plans, bad); err == nil {
 		t.Fatal("event/customer mismatch must be rejected")
+	}
+}
+
+func TestUsageIdentifiersAreScopedToOrg(t *testing.T) {
+	ctx := context.Background()
+	s := store.New(dbtest.Pool(t))
+	_, o, _ := s.Signup(ctx, "a@example.com", "h", "A", "free")
+	_ = s.SetStripeCustomer(ctx, o.ID, "cus_1")
+	_ = s.ApplySubscription(ctx, store.Subscription{OrgID: o.ID, StripeSubscriptionID: "sub_1", StripeCustomerID: "cus_1", Plan: "pro", Status: "active", EventAt: time.Now()}, "free")
+	ag, _ := s.CreateAgent(ctx, o.ID, store.NewAgent{ID: secure.UUID(), Name: "bot", PublicKey: fmt.Sprintf("%064x", 1), SealedKey: []byte{1}}, 0)
+	if _, err := s.AppendEntries(ctx, o.ID, ag.ID, "", []store.NewEntry{{Kind: ledger.KindCost, Amount: 1, Currency: "USD", Category: "x", IdempotencyKey: "1"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	fake := &Fake{}
+	if _, err := ReportUsage(ctx, s, fake, "ev"); err != nil || len(fake.Reports) != 1 || !strings.HasPrefix(fake.Reports[0].Identifier, "agentledger-usage-"+o.ID+"-") {
+		t.Fatalf("%v %+v", err, fake.Reports)
 	}
 }
