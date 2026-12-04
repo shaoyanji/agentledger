@@ -1,4 +1,7 @@
-// Thin, dependency-free client for the agentledger ingest API.
+// Thin, dependency-free client for the agentledger ingest API (server-side:
+// never ship an API key to a browser). `*_micros` fields are JS numbers and are
+// exact only up to 2^53 micros (~9 billion units); the decimal-string fields
+// (`amount`, `net`, ...) are always exact.
 // Amounts are decimal strings (or bigint micro-units via `micros`); JS numbers
 // are rejected so floats never reach the books. Each entry's idempotency key
 // is fixed before the first attempt, so retries never double-count.
@@ -124,11 +127,16 @@ export class Client {
     return (await this.request<{ entries: Recorded[] }>("GET", `/v1/entries?limit=${limit}&offset=${offset}`)).entries;
   }
 
-  export(): Promise<unknown> {
-    return this.request("GET", "/v1/export");
+  /**
+   * Raw signed export document as JSON text. It is returned unparsed because
+   * JSON.parse rounds integers beyond 2^53, which would break the signature;
+   * verify it with `agentledger verify`.
+   */
+  export(): Promise<string> {
+    return this.request<string>("GET", "/v1/export", undefined, true);
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, raw = false): Promise<T> {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     let last: unknown;
     for (let attempt = 0; ; attempt++) {
@@ -140,7 +148,7 @@ export class Client {
           headers: { Authorization: `Bearer ${this.apiKey}`, ...(payload ? { "Content-Type": "application/json" } : {}) },
         });
         const text = await res.text();
-        if (res.ok) return JSON.parse(text) as T;
+        if (res.ok) return (raw ? text : JSON.parse(text)) as T;
         let j: { error?: string; message?: string; details?: unknown[] } = {};
         try { j = JSON.parse(text); } catch { /* non-JSON error body */ }
         const err = new AgentledgerError(res.status, j.error ?? "", j.message ?? "", j.details);

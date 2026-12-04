@@ -50,3 +50,9 @@ test("extra cannot change kind, amount, currency or category", () => {
   const e = cost("1", "USD", "x", { kind: "revenue", amount: "999", memo: "m" } as any);
   assert.deepEqual(e, { kind: "cost", amount: "1", currency: "USD", category: "x", memo: "m" });
 });
+
+test("export returns raw text so large integers survive", async () => {
+  const doc = '{"entries":[{"amount_micros":9007199254740993}]}';
+  const c = new Client({ apiKey: "k", baseURL: "http://x", fetch: (async () => new Response(doc, { status: 200 })) as unknown as typeof fetch });
+  assert.equal(await c.export(), doc);
+});
