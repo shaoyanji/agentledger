@@ -398,12 +398,12 @@ func cmdExport(args []string) error {
 func cmdVerify(args []string) error {
 	fs := flag.NewFlagSet("verify", flag.ExitOnError)
 	in := fs.String("in", "", "ledger document to verify (default: the local ledger)")
-	receipt := fs.String("receipt", "", "anchor receipt to check against the local ledger")
+	receipt := fs.String("receipt", "", "anchor receipt to check (against --in when given, else the local ledger)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	if *receipt != "" {
+	if *receipt != "" && *in == "" {
 		return verifyReceipt(*receipt)
 	}
 
@@ -440,6 +440,23 @@ func cmdVerify(args []string) error {
 	}
 	for _, t := range doc.Totals {
 		fmt.Printf("  %s net %s (%d entries)\n", t.Currency, formatMicros(t.Net), t.Entries)
+	}
+	if *receipt != "" {
+		rb, err := os.ReadFile(*receipt)
+		if err != nil {
+			return err
+		}
+		rec, err := anchor.Parse(rb)
+		if err != nil {
+			return err
+		}
+		if err := rec.VerifyPrefix(doc.Entries); err != nil {
+			return fmt.Errorf("%s: %w", *receipt, err)
+		}
+		fmt.Printf("%s OK — root %s… covers the first %d entries\n", *receipt, rec.Root[:12], rec.Entries)
+		if rec.ExplorerURL != "" {
+			fmt.Printf("  anchored: %s\n", rec.ExplorerURL)
+		}
 	}
 	return nil
 }

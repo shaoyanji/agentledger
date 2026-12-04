@@ -1,0 +1,25 @@
+{{define "title"}}{{.Org.Name}} · agentledger{{end}}
+{{define "nav"}}{{template "appnav" .Chrome}}{{end}}
+{{define "main"}}{{template "flash" .Chrome}}<h1>{{.Org.Name}} <span class="badge muted">{{.Usage.Plan.Name}}</span> <span class="badge muted">{{.Member.Role}}</span></h1>
+<div class="grid">
+<div class="panel stat"><div class="k">Entries this month</div><div class="v">{{.Usage.Entries}}{{if .Usage.Plan.EntriesPerMonth}} / {{.Usage.Plan.EntriesPerMonth}}{{end}}</div>{{if .Usage.Plan.EntriesPerMonth}}<div class="bar"><span style="width:{{pct .Usage.EntriesPct}}"></span></div>{{end}}</div>
+<div class="panel stat"><div class="k">Agents</div><div class="v">{{.Usage.Agents}}{{if .Usage.Plan.MaxAgents}} / {{.Usage.Plan.MaxAgents}}{{end}}</div>{{if .Usage.Plan.MaxAgents}}<div class="bar"><span style="width:{{pct .Usage.AgentsPct}}"></span></div>{{end}}</div>
+</div>
+<h2>Agents</h2>
+<table><tr><th>Agent</th><th>Chain</th><th class="num">Entries</th><th>P&amp;L</th><th>Public link</th></tr>
+{{range .Agents}}<tr><td><a href="/app/o/{{.OrgID}}/agents/{{.ID}}">{{.Name}}</a></td><td>{{.Chain}}</td><td class="num">{{.Entries}}</td>
+<td>{{range .Totals}}<span class="{{if neg .Net}}neg{{else}}pos{{end}}">{{money .Net}} {{.Currency}}</span> {{else}}<span class="muted">—</span>{{end}}</td>
+<td>{{if .PublicToken}}<a href="/v/{{.PublicToken}}">/v/…</a>{{else}}<span class="muted">off</span>{{end}}</td></tr>
+{{else}}<tr><td colspan="5" class="muted">No agents yet.</td></tr>{{end}}</table>
+{{if .IsOwner}}<form method="post" action="/app/o/{{.Org.ID}}/agents" class="panel">
+<input type="hidden" name="csrf" value="{{.CSRF}}"><strong>New agent</strong>
+<label for="name">Name</label><input id="name" name="name" required maxlength="64" pattern="[a-z0-9][a-z0-9._:/\-]*" placeholder="research-bot">
+<label for="chain">Chain (label)</label><input id="chain" name="chain" maxlength="64" placeholder="hedera">
+<label for="account">Account (optional)</label><input id="account" name="account" maxlength="200" placeholder="0.0.12345">
+<p><button class="primary">Create agent</button></p><p class="muted">A fresh ed25519 signing key is generated and stored encrypted; only its public key is ever shown.</p></form>{{end}}
+<h2>API keys</h2>
+<table><tr><th>Name</th><th>Agent</th><th>Key</th><th>Created</th><th>Last used</th><th>Status</th><th></th></tr>
+{{range .Keys}}<tr><td>{{.Name}}</td><td>{{.AgentName}}</td><td class="mono">{{.Prefix}}</td><td>{{ts .CreatedAt}}</td><td>{{tsp .LastUsedAt}}</td>
+<td>{{if .RevokedAt}}<span class="badge neg">revoked</span>{{else}}<span class="badge pos">active</span>{{end}}</td>
+<td>{{if and $.IsOwner (not .RevokedAt)}}<form class="inline" method="post" action="/app/o/{{.OrgID}}/keys/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger">Revoke</button></form>{{end}}</td></tr>
+{{else}}<tr><td colspan="7" class="muted">No API keys. Open an agent to create one.</td></tr>{{end}}</table>{{end}}

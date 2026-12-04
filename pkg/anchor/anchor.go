@@ -214,3 +214,20 @@ func splitLines(b []byte) [][]byte {
 	}
 	return out
 }
+
+// VerifyPrefix checks a receipt against the first r.Entries entries of a
+// chain. A receipt for an earlier head still commits to that prefix, so
+// older anchors stay checkable as the ledger grows. The prefix itself must
+// verify as a hash chain.
+func (r *Receipt) VerifyPrefix(entries []ledger.Entry) error {
+	if r.Entries <= 0 {
+		return fmt.Errorf("%w: receipt covers no entries", ErrReceiptMismatch)
+	}
+	if r.Entries > len(entries) {
+		return fmt.Errorf("%w: receipt covers %d entries, document has %d", ErrReceiptMismatch, r.Entries, len(entries))
+	}
+	if problems := ledger.VerifyEntries(entries[:r.Entries]); len(problems) > 0 {
+		return fmt.Errorf("%w: %s", ledger.ErrChainBroken, problems[0])
+	}
+	return r.Verify(ledger.FromEntries(entries[:r.Entries]))
+}

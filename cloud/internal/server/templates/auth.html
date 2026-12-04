@@ -1,0 +1,9 @@
+{{define "title"}}{{.Title}} · agentledger{{end}}
+{{define "main"}}<div class="auth"><h1>{{.Title}}</h1>{{if .Error}}<div class="panel error">{{.Error}}</div>{{end}}
+<form method="post" action="{{if .Signup}}/signup{{else}}/login{{end}}" class="panel">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label for="email">Email</label><input id="email" name="email" type="email" autocomplete="email" required value="{{.Email}}">
+<label for="password">Password</label><input id="password" name="password" type="password" minlength="12" required autocomplete="{{if .Signup}}new-password{{else}}current-password{{end}}">
+{{if .Signup}}<label for="org">Organization</label><input id="org" name="org" required maxlength="200" value="{{.Org}}">{{end}}
+<p><button class="primary">{{.Title}}</button></p></form>
+<p class="muted">{{if .Signup}}Have an account? <a href="/login">Log in</a>{{else}}New here? <a href="/signup">Create an account</a>{{end}}</p></div>{{end}}

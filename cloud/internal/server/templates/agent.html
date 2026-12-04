@@ -1,0 +1,23 @@
+{{define "title"}}{{.V.Agent.Name}} · agentledger{{end}}
+{{define "nav"}}{{template "appnav" .Chrome}}{{end}}
+{{define "main"}}{{template "flash" .Chrome}}<p><a href="/app/o/{{.V.Agent.OrgID}}">← {{.Member.OrgName}}</a></p>
+<h1>{{.V.Agent.Name}} {{if .V.Pass}}<span class="badge pos">VERIFIED</span>{{else}}<span class="badge neg">VERIFICATION FAILED</span>{{end}}</h1>
+{{if .NewKey}}<div class="panel flash"><strong>New API key — copy it now, it will not be shown again.</strong><pre><code>{{.NewKey}}</code></pre>
+<pre><code>curl -X POST {{"$"}}AGENTLEDGER_URL/v1/entries \
+  -H "Authorization: Bearer {{.NewKey}}" -H "Content-Type: application/json" \
+  -d '{"entries":[{"kind":"cost","amount":"0.0042","currency":"USD","category":"llm.tokens","idempotency_key":"run-1-step-1"}]}'</code></pre></div>{{end}}
+{{if not .V.Pass}}<div class="panel error"><strong>Problems</strong><ul>{{range .V.Problems}}<li>{{.}}</li>{{end}}</ul></div>{{end}}
+<dl class="kv panel"><dt>Agent id</dt><dd>{{.V.Agent.ID}}</dd><dt>Chain</dt><dd>{{.V.Agent.Chain}} {{.V.Agent.Account}}</dd><dt>Public key</dt><dd>{{.V.Agent.PublicKey}}</dd>
+<dt>Head</dt><dd>{{.V.Agent.Entries}} entries · {{if .V.Agent.HeadHash}}{{.V.Agent.HeadHash}}{{else}}genesis{{end}}</dd>{{if .V.Doc}}<dt>Merkle root</dt><dd>{{.V.Doc.MerkleRoot}}</dd>{{end}}</dl>
+<h2>P&amp;L</h2>{{template "totals" .V.Totals}}
+{{if .IsOwner}}<h2>Share</h2><div class="panel">{{if .ShareURL}}<p>Public verification link: <a href="{{.ShareURL}}">{{.ShareURL}}</a></p>
+<form class="inline" method="post" action="/app/o/{{.V.Agent.OrgID}}/agents/{{.V.Agent.ID}}/share"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>Rotate link</button></form>
+<form class="inline" method="post" action="/app/o/{{.V.Agent.OrgID}}/agents/{{.V.Agent.ID}}/share"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="action" value="disable"><button class="danger">Disable link</button></form>
+{{else}}<p class="muted">Create a public link a judge or counterparty can open without an account.</p><form method="post" action="/app/o/{{.V.Agent.OrgID}}/agents/{{.V.Agent.ID}}/share"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="primary">Create public link</button></form>{{end}}</div>
+<h2>API keys</h2><table><tr><th>Name</th><th>Key</th><th>Last used</th><th>Status</th><th></th></tr>
+{{range .Keys}}<tr><td>{{.Name}}</td><td class="mono">{{.Prefix}}</td><td>{{tsp .LastUsedAt}}</td><td>{{if .RevokedAt}}<span class="badge neg">revoked</span>{{else}}<span class="badge pos">active</span>{{end}}</td>
+<td>{{if not .RevokedAt}}<form class="inline" method="post" action="/app/o/{{.OrgID}}/keys/{{.ID}}/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="agent" value="{{.AgentID}}"><button class="danger">Revoke</button></form>{{end}}</td></tr>{{end}}</table>
+<form method="post" action="/app/o/{{.V.Agent.OrgID}}/agents/{{.V.Agent.ID}}/keys" class="panel"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="kname">Key name</label><input id="kname" name="name" maxlength="100" placeholder="production"> <button class="primary">Create API key</button></form>{{end}}
+<h2>Anchors</h2>{{template "anchors" .V.Anchors}}
+{{if and .IsOwner .Anchors}}<form method="post" action="/app/o/{{.V.Agent.OrgID}}/agents/{{.V.Agent.ID}}/anchor"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>Anchor now</button></form>{{end}}
+<h2>Entries (latest {{len .Recent}})</h2>{{template "entries" .Recent}}{{end}}

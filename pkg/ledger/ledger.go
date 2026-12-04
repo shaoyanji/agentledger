@@ -81,27 +81,14 @@ func (l *Ledger) Append(e Entry) (Entry, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	if e.Kind != KindCost && e.Kind != KindRevenue {
-		return Entry{}, fmt.Errorf("ledger: unknown kind %q", e.Kind)
-	}
-	if e.Amount <= 0 {
-		return Entry{}, errors.New("ledger: amount must be positive")
-	}
-	if e.Currency == "" {
-		return Entry{}, errors.New("ledger: currency is required")
-	}
-	if e.Time.IsZero() {
-		e.Time = time.Now().UTC()
-	}
-	e.Seq = uint64(len(l.entries))
+	var prev string
 	if n := len(l.entries); n > 0 {
-		e.PrevHash = l.entries[n-1].Hash
+		prev = l.entries[n-1].Hash
 	}
-	h, err := hashEntry(e)
+	e, err := Seal(e, uint64(len(l.entries)), prev)
 	if err != nil {
 		return Entry{}, err
 	}
-	e.Hash = h
 
 	l.entries = append(l.entries, e)
 	if err := l.persist(); err != nil {
@@ -220,6 +207,9 @@ func hashEntry(e Entry) (string, error) {
 }
 
 func (l *Ledger) persist() error {
+	if l.path == "" {
+		return nil
+	}
 	if dir := filepath.Dir(l.path); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
