@@ -45,3 +45,8 @@ test("gives up after maxRetries", async () => {
   await assert.rejects(c.totals(), AgentledgerError);
   assert.equal(seen.length, 2);
 });
+
+test("extra cannot change kind, amount, currency or category", () => {
+  const e = cost("1", "USD", "x", { kind: "revenue", amount: "999", memo: "m" } as any);
+  assert.deepEqual(e, { kind: "cost", amount: "1", currency: "USD", category: "x", memo: "m" });
+});

@@ -71,11 +71,21 @@ export function micros(m: bigint): string {
   return frac ? `${whole}.${frac}` : `${whole}`;
 }
 
-export const cost = (amount: string, currency: string, category: string, extra: Partial<Entry> = {}): Entry =>
-  ({ kind: "cost", amount: checkAmount(amount), currency, category, ...extra });
+export type EntryExtra = Pick<Entry, "memo" | "ref" | "idempotency_key">;
 
-export const revenue = (amount: string, currency: string, category: string, extra: Partial<Entry> = {}): Entry =>
-  ({ kind: "revenue", amount: checkAmount(amount), currency, category, ...extra });
+const build = (kind: Kind, amount: string, currency: string, category: string, extra: EntryExtra): Entry => {
+  const e: Entry = { kind, amount: checkAmount(amount), currency, category };
+  if (extra.memo !== undefined) e.memo = extra.memo;
+  if (extra.ref !== undefined) e.ref = extra.ref;
+  if (extra.idempotency_key !== undefined) e.idempotency_key = extra.idempotency_key;
+  return e;
+};
+
+export const cost = (amount: string, currency: string, category: string, extra: EntryExtra = {}): Entry =>
+  build("cost", amount, currency, category, extra);
+
+export const revenue = (amount: string, currency: string, category: string, extra: EntryExtra = {}): Entry =>
+  build("revenue", amount, currency, category, extra);
 
 export interface ClientOptions {
   apiKey: string;
