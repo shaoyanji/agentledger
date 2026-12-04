@@ -451,3 +451,27 @@ func TestAppendRejectsTotalsOverflow(t *testing.T) {
 		t.Fatal("rejected batch must not be stored")
 	}
 }
+
+func TestLateEventForReplacedSubscriptionIsIgnored(t *testing.T) {
+	s := store.New(dbtest.Pool(t))
+	a := newTenant(t, s, "a@example.com")
+	t0 := time.Now()
+	apply := func(id, status string, at time.Time) {
+		if err := s.ApplySubscription(ctx, store.Subscription{OrgID: a.org.ID, StripeSubscriptionID: id, StripeCustomerID: "cus_1", Plan: "pro", Status: status, EventAt: at}, "free"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply("sub_1", "canceled", t0)
+	apply("sub_2", "active", t0.Add(time.Second))
+	apply("sub_1", "canceled", t0.Add(time.Minute)) // delayed webhook, re-fetched later
+	if sub, _ := s.SubscriptionFor(ctx, a.org.ID); sub.StripeSubscriptionID != "sub_2" || !sub.Active() {
+		t.Fatalf("replacement subscription revoked: %+v", sub)
+	}
+	if o, _ := s.Org(ctx, a.org.ID); o.Plan != "pro" {
+		t.Fatal(o.Plan)
+	}
+	apply("sub_2", "canceled", t0.Add(2*time.Minute))
+	if o, _ := s.Org(ctx, a.org.ID); o.Plan != "free" {
+		t.Fatal("the live subscription's own cancellation must still apply")
+	}
+}

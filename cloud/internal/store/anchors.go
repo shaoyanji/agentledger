@@ -177,7 +177,11 @@ func (s *Store) ApplySubscription(ctx context.Context, sub Subscription, fallbac
 				current_period_end = excluded.current_period_end, cancel_at_period_end = excluded.cancel_at_period_end,
 				last_event_at = excluded.last_event_at, updated_at = excluded.updated_at,
 				started_at = excluded.started_at
-			WHERE subscriptions.last_event_at <= excluded.last_event_at`,
+			WHERE subscriptions.last_event_at <= excluded.last_event_at
+				-- A late event for a replaced subscription must not end the live one.
+				AND (subscriptions.stripe_subscription_id = excluded.stripe_subscription_id
+					OR subscriptions.status NOT IN ('active', 'trialing', 'past_due')
+					OR excluded.status IN ('active', 'trialing', 'past_due'))`,
 			sub.OrgID, sub.StripeSubscriptionID, sub.StripeCustomerID, sub.Plan, sub.Status,
 			sub.CurrentPeriodEnd, sub.CancelAtPeriodEnd, sub.EventAt, s.now(), sub.StartedAt)
 		if err != nil || tag.RowsAffected() == 0 {
