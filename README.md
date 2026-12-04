@@ -35,6 +35,18 @@ Five independent checks, all offline:
 
 `agentledger verify` runs all of them and reports every problem it finds rather than stopping at the first.
 
+## Hosted service (Phase 1)
+
+The library and CLI stay zero-dependency and fully usable on their own. [`cloud/`](cloud) is a separate Go module that runs them as a multi-tenant service:
+
+- **Ingest API** — agents `POST /v1/entries` with an `alg_live_…` key; batched, idempotent, decimal-string amounts, rate limited. SDKs: [Go, Python, TypeScript](sdk/README.md).
+- **Public verification links** — `/v/{token}` shows PASS/FAIL, the P&L, every entry, digest, public key, Merkle root and HashScan links, plus the exact commands to re-verify offline with this CLI. ([judge guide](docs/verify.md))
+- **Dashboard** — agents, keys, share links, anchors, members, usage vs plan.
+- **Billing** — Stripe subscriptions and metered usage from the service's own `usage_events`; plans live in a config file.
+- **Hedera anchoring** — Merkle roots submitted to an HCS topic on a schedule; receipts verify with `agentledger verify --in export.json --receipt receipt.json`.
+
+Docs: [quickstart](docs/quickstart.md) · [API](docs/api.md) · [self-hosting](docs/self-hosting.md) · [design](docs/DESIGN.md). Run it locally with `docker compose up --build`.
+
 ## Install
 
 Requires Go 1.21+.

@@ -5,3 +5,4 @@ bin/
 pnl.json
 anchor.json
 anchors.jsonl
+.env
