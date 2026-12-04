@@ -26,7 +26,7 @@ Compose runs `migrate` once, then `serve`. Back up the `pgdata` volume **and** `
 2. Put the price ids in your plans file (`AGENTLEDGER_PLANS_FILE`, format: `cloud/config/plans.example.json`). Prices and caps change by editing this file and restarting — no deploy.
 3. Add a webhook endpoint `https://…/stripe/webhook` for `customer.subscription.created|updated|deleted`; set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`.
 
-Usage reporting reads `usage_events` (one row per append batch, never for replays), sends one meter event per org with a deterministic identifier, and marks rows reported. A crash between send and mark resends the same identifier, which Stripe deduplicates.
+Usage reporting reads `usage_events` (one row per append batch, never for replays; marked billable when the org had a live subscription), sends one meter event per row with the row's own timestamp and the identifier `agentledger-usage-<org>-<row>`, and marks that row reported. A crash between send and mark resends the same identifier, which Stripe deduplicates.
 
 ## Hedera anchoring
 
