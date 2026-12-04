@@ -13,7 +13,12 @@ import (
 
 // ApplyEvent mirrors a verified Stripe event into the database. Unknown
 // event types are ignored. It is safe to call twice with the same event.
-func ApplyEvent(ctx context.Context, s *store.Store, plans *config.Plans, ev Event) error {
+//
+// Stripe neither orders events nor timestamps them finer than a second, so
+// when c is non-nil the subscription is re-fetched and its current state is
+// applied, stamped with the fetch time; a stale snapshot can then never
+// overwrite a newer one.
+func ApplyEvent(ctx context.Context, s *store.Store, c Client, plans *config.Plans, ev Event) error {
 	switch ev.Type {
 	case "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted":
 	default:
@@ -22,6 +27,22 @@ func ApplyEvent(ctx context.Context, s *store.Store, plans *config.Plans, ev Eve
 	var sub SubscriptionObject
 	if err := json.Unmarshal(ev.Data.Object, &sub); err != nil {
 		return fmt.Errorf("billing: decode subscription: %w", err)
+	}
+	at := time.Unix(ev.Created, 0).UTC()
+	if c != nil {
+		at = s.Now().UTC()
+		obj, err := c.Subscription(ctx, sub.ID)
+		if err != nil {
+			return fmt.Errorf("billing: fetch subscription: %w", err)
+		}
+		var cur SubscriptionObject
+		if err := json.Unmarshal(obj, &cur); err != nil {
+			return fmt.Errorf("billing: decode subscription: %w", err)
+		}
+		if cur.ID != sub.ID || cur.Customer != sub.Customer {
+			return fmt.Errorf("billing: fetched subscription %q does not match event", cur.ID)
+		}
+		sub = cur
 	}
 	org, err := s.OrgByStripeCustomer(ctx, sub.Customer)
 	if errors.Is(err, store.ErrNotFound) {
@@ -44,7 +65,7 @@ func ApplyEvent(ctx context.Context, s *store.Store, plans *config.Plans, ev Eve
 	rec := store.Subscription{
 		OrgID: org.ID, StripeSubscriptionID: sub.ID, StripeCustomerID: sub.Customer,
 		Plan: planID, Status: status, CancelAtPeriodEnd: sub.CancelAtPeriodEnd,
-		EventAt: time.Unix(ev.Created, 0).UTC(),
+		EventAt: at,
 	}
 	if pe := sub.PeriodEnd(); pe != 0 {
 		t := time.Unix(pe, 0).UTC()

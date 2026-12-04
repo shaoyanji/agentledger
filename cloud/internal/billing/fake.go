@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"time"
@@ -15,6 +16,22 @@ type Fake struct {
 	Reports   []Report
 	seen      map[string]bool
 	Err       error
+	// Subs is what Subscription returns, keyed by subscription id.
+	Subs map[string]json.RawMessage
+}
+
+// Subscription implements Client.
+func (f *Fake) Subscription(_ context.Context, id string) (json.RawMessage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Err != nil {
+		return nil, f.Err
+	}
+	obj, ok := f.Subs[id]
+	if !ok {
+		return nil, fmt.Errorf("fake: no such subscription %q", id)
+	}
+	return obj, nil
 }
 
 // Report is one recorded usage report.

@@ -134,19 +134,21 @@ func (s *Server) handleStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid event", http.StatusBadRequest)
 		return
 	}
+	// Apply first, record second: ApplyEvent is idempotent and ordering-safe,
+	// so a crash between the two only means a harmless re-apply on retry,
+	// never a recorded event whose change was lost.
+	if err := billing.ApplyEvent(r.Context(), s.store, s.billing, s.cfg.Plans, ev); err != nil {
+		s.internalError(w, r, err)
+		return
+	}
 	fresh, err := s.store.RecordWebhookEvent(r.Context(), ev.ID, ev.Type)
 	if err != nil {
 		s.internalError(w, r, err)
 		return
 	}
+	status := "ok"
 	if !fresh {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "duplicate"})
-		return
+		status = "duplicate"
 	}
-	if err := billing.ApplyEvent(r.Context(), s.store, s.cfg.Plans, ev); err != nil {
-		_ = s.store.ForgetWebhookEvent(r.Context(), ev.ID) // let Stripe retry
-		s.internalError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, map[string]string{"status": status})
 }

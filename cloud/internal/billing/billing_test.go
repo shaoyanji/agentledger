@@ -123,7 +123,7 @@ func TestApplyEventAndReportUsage(t *testing.T) {
 		e.Data.Object = obj
 		return e
 	}
-	if err := ApplyEvent(ctx, s, plans, ev("customer.subscription.created", "active", start)); err != nil {
+	if err := ApplyEvent(ctx, s, nil, plans, ev("customer.subscription.created", "active", start)); err != nil {
 		t.Fatal(err)
 	}
 	if org, _ := s.Org(ctx, o.ID); org.Plan != "pro" {
@@ -146,16 +146,50 @@ func TestApplyEventAndReportUsage(t *testing.T) {
 
 	other := Event{ID: "evt_x", Type: "customer.subscription.updated", Created: start.Unix()}
 	other.Data.Object = []byte(`{"id":"sub_9","customer":"cus_unknown","status":"active"}`)
-	if err := ApplyEvent(ctx, s, plans, other); err != nil {
+	if err := ApplyEvent(ctx, s, nil, plans, other); err != nil {
 		t.Fatal("foreign customer should be ignored")
 	}
-	if err := ApplyEvent(ctx, s, plans, Event{Type: "invoice.paid"}); err != nil {
+	if err := ApplyEvent(ctx, s, nil, plans, Event{Type: "invoice.paid"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := ApplyEvent(ctx, s, plans, ev("customer.subscription.deleted", "active", start.Add(time.Hour))); err != nil {
+	if err := ApplyEvent(ctx, s, nil, plans, ev("customer.subscription.deleted", "active", start.Add(time.Hour))); err != nil {
 		t.Fatal(err)
 	}
 	if org, _ := s.Org(ctx, o.ID); org.Plan != "free" {
 		t.Fatal("deleted subscription should return the org to the default plan")
+	}
+}
+
+func TestApplyEventUsesCurrentSubscriptionState(t *testing.T) {
+	ctx := context.Background()
+	s := store.New(dbtest.Pool(t))
+	plans, err := config.ParsePlans([]byte(`{"default_plan":"free","plans":[{"id":"free","name":"Free"},{"id":"pro","name":"Pro","stripe_price_id":"price_pro"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, o, _ := s.Signup(ctx, "a@example.com", "h", "A", "free")
+	_ = s.SetStripeCustomer(ctx, o.ID, "cus_1")
+	obj := func(status string) json.RawMessage {
+		return json.RawMessage(`{"id":"sub_1","customer":"cus_1","status":"` + status + `","items":{"data":[{"price":{"id":"price_pro"}}]}}`)
+	}
+	fake := &Fake{Subs: map[string]json.RawMessage{"sub_1": obj("canceled")}}
+	t0 := time.Now()
+	// Two same-second events delivered newest-first: the stale "active"
+	// snapshot must not win over the cancellation.
+	for i, status := range []string{"canceled", "active"} {
+		s.Now = func() time.Time { return t0.Add(time.Duration(i) * time.Millisecond) }
+		e := Event{ID: fmt.Sprint("evt_", i), Type: "customer.subscription.updated", Created: t0.Unix()}
+		e.Data.Object = obj(status)
+		if err := ApplyEvent(ctx, s, fake, plans, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if org, _ := s.Org(ctx, o.ID); org.Plan != "free" {
+		t.Fatalf("stale snapshot won: plan %q", org.Plan)
+	}
+	bad := Event{ID: "evt_bad", Type: "customer.subscription.updated"}
+	bad.Data.Object = []byte(`{"id":"sub_1","customer":"cus_other","status":"active"}`)
+	if err := ApplyEvent(ctx, s, fake, plans, bad); err == nil {
+		t.Fatal("event/customer mismatch must be rejected")
 	}
 }

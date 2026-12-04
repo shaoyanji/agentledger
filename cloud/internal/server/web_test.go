@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -240,8 +241,15 @@ func TestStripeWebhook(t *testing.T) {
 		t.Fatalf("bad signature: %d", r.Status)
 	}
 	sig := billing.Sign([]byte(body), "whsec_test", time.Now())
-	if r := h.do(nil, "POST", "/stripe/webhook", "", body, map[string]string{"Stripe-Signature": sig}); r.Status != 200 {
-		t.Fatalf("%d %s", r.Status, r.Body)
+	if r := h.do(nil, "POST", "/stripe/webhook", "", body, map[string]string{"Stripe-Signature": sig}); r.Status != 500 {
+		t.Fatalf("unfetchable subscription must fail so Stripe retries: %d", r.Status)
+	}
+	if org, _ := h.store.Org(context.Background(), a.Org.ID); org.Plan != "free" {
+		t.Fatal("failed event applied")
+	}
+	h.fake.Subs = map[string]json.RawMessage{"sub_1": json.RawMessage(`{"id":"sub_1","customer":"cus_1","status":"active","items":{"data":[{"price":{"id":"price_pro"}}]}}`)}
+	if r := h.do(nil, "POST", "/stripe/webhook", "", body, map[string]string{"Stripe-Signature": sig}); r.Status != 200 || strings.Contains(r.Body, "duplicate") {
+		t.Fatalf("retry after failure must be applied, not deduped: %d %s", r.Status, r.Body)
 	}
 	if org, _ := h.store.Org(context.Background(), a.Org.ID); org.Plan != "pro" {
 		t.Fatalf("plan %s", org.Plan)

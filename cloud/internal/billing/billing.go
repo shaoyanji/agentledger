@@ -25,6 +25,8 @@ type Client interface {
 	CheckoutURL(ctx context.Context, p CheckoutParams) (string, error)
 	PortalURL(ctx context.Context, customerID, returnURL string) (string, error)
 	ReportUsage(ctx context.Context, eventName, customerID string, quantity int64, identifier string, at time.Time) error
+	// Subscription fetches the current state of a subscription object.
+	Subscription(ctx context.Context, id string) (json.RawMessage, error)
 }
 
 // CheckoutParams configures a subscription Checkout Session.
@@ -47,12 +49,22 @@ func NewStripe(secretKey, baseURL string) *Stripe {
 }
 
 func (s *Stripe) post(ctx context.Context, path string, form url.Values, idem string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.BaseURL+path, strings.NewReader(form.Encode()))
+	return s.do(ctx, http.MethodPost, path, form, idem, out)
+}
+
+func (s *Stripe) do(ctx context.Context, method, path string, form url.Values, idem string, out any) error {
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req, err := http.NewRequestWithContext(ctx, method, s.BaseURL+path, body)
 	if err != nil {
 		return err
 	}
 	req.SetBasicAuth(s.Key, "")
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
 	if idem != "" {
 		req.Header.Set("Idempotency-Key", idem)
 	}
@@ -61,18 +73,27 @@ func (s *Stripe) post(ctx context.Context, path string, form url.Values, idem st
 		return err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode/100 != 2 {
 		var e struct {
 			Error struct{ Message, Type string } `json:"error"`
 		}
-		_ = json.Unmarshal(body, &e)
+		_ = json.Unmarshal(raw, &e)
 		return fmt.Errorf("stripe %s: %d %s", path, resp.StatusCode, e.Error.Message)
 	}
 	if out != nil {
-		return json.Unmarshal(body, out)
+		return json.Unmarshal(raw, out)
 	}
 	return nil
+}
+
+// Subscription implements Client.
+func (s *Stripe) Subscription(ctx context.Context, id string) (json.RawMessage, error) {
+	if id == "" || strings.ContainsAny(id, "/?#") {
+		return nil, fmt.Errorf("stripe: invalid subscription id %q", id)
+	}
+	var out json.RawMessage
+	return out, s.do(ctx, http.MethodGet, "/v1/subscriptions/"+url.PathEscape(id), nil, "", &out)
 }
 
 // CreateCustomer implements Client.
