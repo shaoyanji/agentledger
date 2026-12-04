@@ -2,8 +2,10 @@ package anchoring_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/shaoyanji/agentledger/cloud/internal/anchoring"
 	"github.com/shaoyanji/agentledger/cloud/internal/dbtest"
@@ -66,5 +68,42 @@ func TestRunOnceAnchorsGrownAgents(t *testing.T) {
 		if an.Receipt.ExplorerURL == "" || an.Receipt.Chain != "hedera" {
 			t.Fatal("receipt missing hedera fields")
 		}
+	}
+}
+
+func TestAnchorAgentManualIsBounded(t *testing.T) {
+	ctx := context.Background()
+	s := store.New(dbtest.Pool(t))
+	_, o, _ := s.Signup(ctx, "a@example.com", "h", "A", "free")
+	ag, _ := s.CreateAgent(ctx, o.ID, store.NewAgent{ID: secure.UUID(), Name: "bot", PublicKey: fmt.Sprintf("%064x", 1), SealedKey: []byte{1}}, 0)
+	sub := &fakeSubmitter{}
+	base := &hedera.Publisher{Submitter: sub, Network: "testnet"}
+	a := &anchoring.Anchorer{Store: s, Publisher: func(agent string) anchor.Publisher { return base.WithAgent(agent) }}
+	add := func(k string) {
+		if _, err := s.AppendEntries(ctx, o.ID, ag.ID, "", []store.NewEntry{{Kind: ledger.KindCost, Amount: 1, Currency: "USD", Category: "x", IdempotencyKey: k}}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("1")
+	t0 := time.Now().UTC()
+	s.Now = func() time.Time { return t0 }
+	if _, err := a.AnchorAgentManual(ctx, o.ID, ag.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.Now = func() time.Time { return t0.Add(time.Hour) }
+	if _, err := a.AnchorAgentManual(ctx, o.ID, ag.ID); !errors.Is(err, anchoring.ErrUpToDate) {
+		t.Fatalf("unchanged head re-published: %v", err)
+	}
+	add("2")
+	s.Now = func() time.Time { return t0.Add(time.Minute) }
+	if _, err := a.AnchorAgentManual(ctx, o.ID, ag.ID); !errors.Is(err, anchoring.ErrTooSoon) {
+		t.Fatalf("want rate limit: %v", err)
+	}
+	s.Now = func() time.Time { return t0.Add(anchoring.DefaultManualInterval + time.Second) }
+	if _, err := a.AnchorAgentManual(ctx, o.ID, ag.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sub.n != 2 {
+		t.Fatalf("submissions: %d", sub.n)
 	}
 }

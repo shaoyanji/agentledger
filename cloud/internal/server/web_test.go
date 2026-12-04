@@ -277,6 +277,13 @@ func TestCheckoutAndLandingAndHealth(t *testing.T) {
 	if r := h.do(c, "GET", "/app/o/"+a.Org.ID+"/billing", "", nil, nil); r.Status != 200 || !strings.Contains(r.Body, "Choose Pro") {
 		t.Fatalf("billing page: %d", r.Status)
 	}
+	_ = h.store.SetStripeCustomer(context.Background(), a.Org.ID, "cus_1")
+	if err := h.store.ApplySubscription(context.Background(), store.Subscription{OrgID: a.Org.ID, StripeSubscriptionID: "sub_1", StripeCustomerID: "cus_1", Plan: "pro", Status: "active", EventAt: time.Now()}, "free"); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.do(c, "POST", "/app/o/"+a.Org.ID+"/billing/checkout", "", url.Values{"csrf": {csrf}, "plan": {"pro"}}, nil); r.Status != http.StatusSeeOther || strings.Contains(r.Header.Get("Location"), "checkout") || len(h.fake.Checkouts) != 1 {
+		t.Fatalf("active subscriber must go to the portal, not a second checkout: %s", r.Header.Get("Location"))
+	}
 	if r := h.do(nil, "GET", "/", "", nil, nil); r.Status != 200 || !strings.Contains(r.Body, "Verifiable books for autonomous agents") || r.Header.Get("X-Frame-Options") != "DENY" {
 		t.Fatalf("landing: %d", r.Status)
 	}

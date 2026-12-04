@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/shaoyanji/agentledger/cloud/internal/anchoring"
 	"github.com/shaoyanji/agentledger/cloud/internal/config"
 	"github.com/shaoyanji/agentledger/cloud/internal/secure"
 	"github.com/shaoyanji/agentledger/cloud/internal/store"
@@ -329,7 +330,11 @@ func (s *Server) handleAnchorNow(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Anchoring is not configured on this server.", http.StatusServiceUnavailable)
 		return
 	}
-	an, err := s.anchorer.AnchorAgent(r.Context(), a.OrgID, a.ID)
+	an, err := s.anchorer.AnchorAgentManual(r.Context(), a.OrgID, a.ID)
+	if errors.Is(err, anchoring.ErrUpToDate) || errors.Is(err, anchoring.ErrTooSoon) {
+		s.back(w, r, "/app/o/"+a.OrgID+"/agents/"+a.ID, "Not anchored: "+err.Error())
+		return
+	}
 	if err != nil {
 		s.log.Warn("anchor now failed", "agent", a.ID, "err", err)
 		s.back(w, r, "/app/o/"+a.OrgID+"/agents/"+a.ID, "Anchoring failed: "+err.Error())

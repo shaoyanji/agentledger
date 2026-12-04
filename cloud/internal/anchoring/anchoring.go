@@ -3,6 +3,7 @@ package anchoring
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -24,6 +25,38 @@ type Anchorer struct {
 	Publisher PublisherFor
 	Log       *slog.Logger
 	Batch     int
+	// ManualInterval is the minimum time between dashboard-triggered
+	// anchors of one agent; each anchor can cost an on-chain fee paid by
+	// the operator. Zero means DefaultManualInterval.
+	ManualInterval time.Duration
+}
+
+// DefaultManualInterval bounds how often a tenant can make the operator pay
+// for an anchor by hand.
+const DefaultManualInterval = 10 * time.Minute
+
+var (
+	// ErrUpToDate means the latest receipt already covers the chain head.
+	ErrUpToDate = errors.New("anchoring: the latest receipt already covers every entry")
+	// ErrTooSoon means a manual anchor was requested inside ManualInterval.
+	ErrTooSoon = errors.New("anchoring: this agent was anchored recently; try again later")
+)
+
+// AnchorAgentManual is AnchorAgent for user-triggered requests: it also
+// refuses to publish more than once per ManualInterval per agent.
+func (a *Anchorer) AnchorAgentManual(ctx context.Context, orgID, agentID string) (store.Anchor, error) {
+	iv := a.ManualInterval
+	if iv <= 0 {
+		iv = DefaultManualInterval
+	}
+	last, err := a.Store.Anchors(ctx, orgID, agentID, 1)
+	if err != nil {
+		return store.Anchor{}, err
+	}
+	if len(last) > 0 && a.Store.Now().Sub(last[0].CreatedAt) < iv {
+		return store.Anchor{}, ErrTooSoon
+	}
+	return a.AnchorAgent(ctx, orgID, agentID)
 }
 
 // AnchorAgent verifies one agent's chain and anchors its current head.
@@ -38,6 +71,13 @@ func (a *Anchorer) AnchorAgent(ctx context.Context, orgID, agentID string) (stor
 	}
 	if p := ledger.VerifyEntries(entries); len(p) > 0 {
 		return store.Anchor{}, fmt.Errorf("anchoring: chain does not verify, refusing to anchor: %s", p[0])
+	}
+	last, err := a.Store.Anchors(ctx, orgID, agentID, 1)
+	if err != nil {
+		return store.Anchor{}, err
+	}
+	if len(last) > 0 && last[0].Receipt.Entries >= len(entries) {
+		return store.Anchor{}, ErrUpToDate
 	}
 	l := ledger.FromEntries(entries)
 	rec, err := anchor.New(l, a.Publisher(agentID))
