@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -152,7 +153,44 @@ func (s *Store) AppendEntries(ctx context.Context, orgID, agentID, keyID string,
 			}
 		}
 
+		type totKey struct{ cur, kind string }
+		totals := map[totKey]int64{}
+		trows, err := tx.Query(ctx, `SELECT currency, kind, amount_micros FROM agent_totals WHERE agent_id = $1`, agentID)
+		if err != nil {
+			return err
+		}
+		for trows.Next() {
+			var k totKey
+			var v int64
+			if err := trows.Scan(&k.cur, &k.kind, &v); err != nil {
+				trows.Close()
+				return err
+			}
+			totals[k] = v
+		}
+		trows.Close()
+		if err := trows.Err(); err != nil {
+			return err
+		}
+		changed := map[totKey]bool{}
+		for i, e := range in {
+			if out[i].Replayed {
+				continue
+			}
+			k := totKey{e.Currency, string(e.Kind)}
+			if e.Amount > math.MaxInt64-totals[k] {
+				return fmt.Errorf("%w: entry %d (%s %s)", ErrTotalsOverflow, i, e.Currency, e.Kind)
+			}
+			totals[k] += e.Amount
+			changed[k] = true
+		}
+
 		batch := &pgx.Batch{}
+		for k := range changed {
+			batch.Queue(`INSERT INTO agent_totals (org_id, agent_id, currency, kind, amount_micros) VALUES ($1, $2, $3, $4, $5)
+				ON CONFLICT (agent_id, currency, kind) DO UPDATE SET amount_micros = excluded.amount_micros`,
+				orgID, agentID, k.cur, k.kind, totals[k])
+		}
 		for i, e := range in {
 			if out[i].Replayed {
 				continue
@@ -179,7 +217,7 @@ func (s *Store) AppendEntries(ctx context.Context, orgID, agentID, keyID string,
 	})
 	if err != nil {
 		var qe *QuotaError
-		if errors.As(err, &qe) || errors.Is(err, ErrIdempotencyReuse) || errors.Is(err, ErrNotFound) {
+		if errors.As(err, &qe) || errors.Is(err, ErrIdempotencyReuse) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrTotalsOverflow) {
 			return nil, err
 		}
 		if uniqueViolation(err, "") {

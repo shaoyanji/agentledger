@@ -24,6 +24,7 @@ var (
 	ErrLastOwner        = errors.New("store: an organization needs at least one owner")
 	ErrAlreadyMember    = errors.New("store: user is already a member")
 	ErrIdempotencyReuse = errors.New("store: idempotency key reused with a different entry")
+	ErrTotalsOverflow   = errors.New("store: batch would overflow the agent's int64 micro-unit totals")
 )
 
 // Role is a membership role.

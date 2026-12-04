@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -105,5 +106,23 @@ func TestReopenPreservesChain(t *testing.T) {
 	}
 	if len(reopened.Entries()) != 1 {
 		t.Fatalf("got %d entries, want 1", len(reopened.Entries()))
+	}
+}
+
+func TestVerifyEntriesFlagsTotalsOverflow(t *testing.T) {
+	var entries []Entry
+	prev := ""
+	for i := 0; i < 2; i++ {
+		e, err := Seal(Entry{Kind: KindCost, Amount: math.MaxInt64/2 + 1, Currency: "USD", Category: "x"}, uint64(i), prev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries, prev = append(entries, e), e.Hash
+	}
+	if p := VerifyEntries(entries); len(p) != 1 {
+		t.Fatalf("want one overflow problem, got %v", p)
+	}
+	if p := VerifyEntries(entries[:1]); len(p) != 0 {
+		t.Fatal(p)
 	}
 }

@@ -1,6 +1,9 @@
 package ledger
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
 // HashEntry returns the canonical hash of an entry, excluding its Hash and
 // Signature fields. It is exported so verifiers outside this package (notably
@@ -28,6 +31,31 @@ func VerifyEntries(entries []Entry) []string {
 			problems = append(problems, fmt.Sprintf("entry %d: hash does not match its contents", i))
 		}
 		prev = e.Hash
+	}
+	return append(problems, totalsOverflow(entries)...)
+}
+
+// totalsOverflow reports any currency whose revenue or cost sum does not fit
+// in int64, which TotalsOf would otherwise silently wrap.
+func totalsOverflow(entries []Entry) []string {
+	type key struct {
+		cur  string
+		kind Kind
+	}
+	sums := map[key]int64{}
+	bad := map[key]bool{}
+	var problems []string
+	for i, e := range entries {
+		k := key{e.Currency, e.Kind}
+		if bad[k] {
+			continue
+		}
+		if e.Amount < 0 || sums[k] > math.MaxInt64-e.Amount {
+			bad[k] = true
+			problems = append(problems, fmt.Sprintf("entry %d: %s %s total overflows int64 micro-units", i, e.Currency, e.Kind))
+			continue
+		}
+		sums[k] += e.Amount
 	}
 	return problems
 }

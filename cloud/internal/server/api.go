@@ -191,6 +191,9 @@ func (s *Server) handleAppend(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrIdempotencyReuse):
 		apiError(w, http.StatusConflict, "idempotency_conflict", err.Error()+"; nothing was appended")
 		return
+	case errors.Is(err, store.ErrTotalsOverflow):
+		apiError(w, http.StatusUnprocessableEntity, "totals_overflow", err.Error()+"; nothing was appended")
+		return
 	case err != nil:
 		s.internalError(w, r, err)
 		return

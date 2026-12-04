@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -415,5 +416,25 @@ func TestSubscriptionsAndUsageReporting(t *testing.T) {
 	second, _ := s.RecordWebhookEvent(ctx, "evt_1", "x")
 	if !first || second {
 		t.Fatal("webhook dedupe")
+	}
+}
+
+func TestAppendRejectsTotalsOverflow(t *testing.T) {
+	s := store.New(dbtest.Pool(t))
+	a := newTenant(t, s, "a@example.com")
+	big := int64(math.MaxInt64/2 + 1)
+	if _, err := s.AppendEntries(ctx, a.org.ID, a.agent.ID, "", []store.NewEntry{entry("1", big)}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AppendEntries(ctx, a.org.ID, a.agent.ID, "", []store.NewEntry{entry("2", big)}, 0); !errors.Is(err, store.ErrTotalsOverflow) {
+		t.Fatalf("want overflow, got %v", err)
+	}
+	rev := entry("3", big)
+	rev.Kind = ledger.KindRevenue
+	if _, err := s.AppendEntries(ctx, a.org.ID, a.agent.ID, "", []store.NewEntry{rev}, 0); err != nil {
+		t.Fatal("revenue total is separate from cost:", err)
+	}
+	if all, _ := s.AllEntries(ctx, a.org.ID, a.agent.ID); len(all) != 2 || len(ledger.VerifyEntries(all)) != 0 {
+		t.Fatal("rejected batch must not be stored")
 	}
 }
