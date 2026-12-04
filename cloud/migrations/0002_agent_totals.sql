@@ -11,5 +11,7 @@ CREATE TABLE agent_totals (
 );
 
 INSERT INTO agent_totals (org_id, agent_id, currency, kind, amount_micros)
-SELECT org_id, agent_id, currency, kind, sum(amount_micros)::bigint
+-- Clamped: a pre-existing overflowed sum must not block startup; it simply
+-- leaves that total full, so further appends to it are rejected.
+SELECT org_id, agent_id, currency, kind, LEAST(sum(amount_micros), 9223372036854775807)::bigint
 FROM ledger_entries GROUP BY org_id, agent_id, currency, kind;
