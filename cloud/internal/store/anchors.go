@@ -196,9 +196,12 @@ func (s *Store) ApplySubscription(ctx context.Context, sub Subscription, fallbac
 		}
 		if sub.Active() && sub.StartedAt != nil {
 			// Usage ingested after the subscription started but before its
-			// webhook arrived belongs to the paid period.
+			// webhook arrived belongs to the paid period. Stripe's start time
+			// has whole-second resolution, so the start second itself is
+			// ambiguous and is left free rather than risk billing free usage.
 			_, err = tx.Exec(ctx, `UPDATE usage_events SET billable = true
-				WHERE org_id = $1 AND NOT billable AND reported_at IS NULL AND occurred_at >= $2`, sub.OrgID, *sub.StartedAt)
+				WHERE org_id = $1 AND NOT billable AND reported_at IS NULL AND occurred_at >= $2`,
+				sub.OrgID, sub.StartedAt.Truncate(time.Second).Add(time.Second))
 		}
 		return err
 	})
