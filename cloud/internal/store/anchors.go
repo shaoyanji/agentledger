@@ -191,7 +191,15 @@ func (s *Store) ApplySubscription(ctx context.Context, sub Subscription, fallbac
 		if sub.Active() {
 			plan = sub.Plan
 		}
-		_, err = tx.Exec(ctx, `UPDATE organizations SET plan = $2 WHERE id = $1`, sub.OrgID, plan)
+		if _, err := tx.Exec(ctx, `UPDATE organizations SET plan = $2 WHERE id = $1`, sub.OrgID, plan); err != nil {
+			return err
+		}
+		if sub.Active() && sub.StartedAt != nil {
+			// Usage ingested after the subscription started but before its
+			// webhook arrived belongs to the paid period.
+			_, err = tx.Exec(ctx, `UPDATE usage_events SET billable = true
+				WHERE org_id = $1 AND NOT billable AND reported_at IS NULL AND occurred_at >= $2`, sub.OrgID, *sub.StartedAt)
+		}
 		return err
 	})
 }

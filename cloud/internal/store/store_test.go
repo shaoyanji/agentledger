@@ -475,3 +475,21 @@ func TestLateEventForReplacedSubscriptionIsIgnored(t *testing.T) {
 		t.Fatal("the live subscription's own cancellation must still apply")
 	}
 }
+
+func TestUsageBeforeActivationWebhookIsBilled(t *testing.T) {
+	s := store.New(dbtest.Pool(t))
+	a := newTenant(t, s, "a@example.com")
+	_ = s.SetStripeCustomer(ctx, a.org.ID, "cus_1")
+	_, _ = s.AppendEntries(ctx, a.org.ID, a.agent.ID, "", []store.NewEntry{entry("free", 1)}, 0)
+	started := time.Now()
+	_, _ = s.AppendEntries(ctx, a.org.ID, a.agent.ID, "", []store.NewEntry{entry("early", 1)}, 0) // webhook not here yet
+	if p, _ := s.PendingUsage(ctx, store.MetricEntries, 0, 0); len(p) != 0 {
+		t.Fatal("nothing is billable before activation")
+	}
+	if err := s.ApplySubscription(ctx, store.Subscription{OrgID: a.org.ID, StripeSubscriptionID: "sub_1", StripeCustomerID: "cus_1", Plan: "pro", Status: "active", StartedAt: &started, EventAt: time.Now()}, "free"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := s.PendingUsage(ctx, store.MetricEntries, 0, 0); len(p) != 1 || p[0].Quantity != 1 || p[0].OccurredAt.Before(started) {
+		t.Fatalf("want only the post-start row billable: %+v", p)
+	}
+}
