@@ -195,7 +195,7 @@ func TestApplyEventUsesCurrentSubscriptionState(t *testing.T) {
 	}
 }
 
-func TestUsageIdentifiersAreScopedToOrg(t *testing.T) {
+func TestReportUsageDrainsBacklogWithOrgScopedIDs(t *testing.T) {
 	ctx := context.Background()
 	s := store.New(dbtest.Pool(t))
 	_, o, _ := s.Signup(ctx, "a@example.com", "h", "A", "free")
@@ -205,8 +205,13 @@ func TestUsageIdentifiersAreScopedToOrg(t *testing.T) {
 	if _, err := s.AppendEntries(ctx, o.ID, ag.ID, "", []store.NewEntry{{Kind: ledger.KindCost, Amount: 1, Currency: "USD", Category: "x", IdempotencyKey: "1"}}, 0); err != nil {
 		t.Fatal(err)
 	}
+	for i := 2; i <= 5; i++ {
+		_, _ = s.AppendEntries(ctx, o.ID, ag.ID, "", []store.NewEntry{{Kind: ledger.KindCost, Amount: 1, Currency: "USD", Category: "x", IdempotencyKey: fmt.Sprint(i)}}, 0)
+	}
+	defer func(n int) { usagePage = n }(usagePage)
+	usagePage = 2
 	fake := &Fake{}
-	if _, err := ReportUsage(ctx, s, fake, "ev"); err != nil || len(fake.Reports) != 1 || !strings.HasPrefix(fake.Reports[0].Identifier, "agentledger-usage-"+o.ID+"-") {
+	if n, err := ReportUsage(ctx, s, fake, "ev"); err != nil || n != 5 || len(fake.Reports) != 5 || !strings.HasPrefix(fake.Reports[0].Identifier, "agentledger-usage-"+o.ID+"-") {
 		t.Fatalf("%v %+v", err, fake.Reports)
 	}
 }

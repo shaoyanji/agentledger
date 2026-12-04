@@ -81,6 +81,9 @@ func ApplyEvent(ctx context.Context, s *store.Store, c Client, plans *config.Pla
 // usageLock is the advisory lock key for the usage reporter.
 const usageLock = 0x61676c75 // "aglu"
 
+// usagePage is how many usage rows are read per query.
+var usagePage = 1000
+
 // ReportUsage sends billable, unreported usage_events to Stripe, one meter
 // event per row, timestamped when the usage happened. The identifier is
 // derived from the org and row ids alone, so a crash between send and mark resends
@@ -91,24 +94,33 @@ func ReportUsage(ctx context.Context, s *store.Store, c Client, eventName string
 	}
 	sent := 0
 	_, err := s.TryAdvisoryLock(ctx, usageLock, func(ctx context.Context) error {
-		pending, err := s.PendingUsage(ctx, store.MetricEntries, 1000)
-		if err != nil {
-			return err
-		}
+		// Walk every pending row each run, in pages, so a backlog drains in
+		// one run and a row Stripe keeps rejecting cannot block later ones.
 		var errs []error
-		for _, u := range pending {
-			// The org id is a random UUID, so identifiers stay unique even
-			// when several installations share one Stripe account.
-			id := fmt.Sprintf("agentledger-usage-%s-%d", u.OrgID, u.ID)
-			if err := c.ReportUsage(ctx, eventName, u.StripeCustomerID, u.Quantity, id, u.OccurredAt); err != nil {
-				errs = append(errs, err)
-				continue
+		var after int64
+		for {
+			pending, err := s.PendingUsage(ctx, store.MetricEntries, after, usagePage)
+			if err != nil {
+				return errors.Join(append(errs, err)...)
 			}
-			if err := s.MarkUsageReported(ctx, u.ID, id); err != nil {
-				errs = append(errs, err)
-				continue
+			for _, u := range pending {
+				after = u.ID
+				// The org id is a random UUID, so identifiers stay unique even
+				// when several installations share one Stripe account.
+				id := fmt.Sprintf("agentledger-usage-%s-%d", u.OrgID, u.ID)
+				if err := c.ReportUsage(ctx, eventName, u.StripeCustomerID, u.Quantity, id, u.OccurredAt); err != nil {
+					errs = append(errs, fmt.Errorf("usage event %d: %w", u.ID, err))
+					continue
+				}
+				if err := s.MarkUsageReported(ctx, u.ID, id); err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				sent++
 			}
-			sent++
+			if len(pending) < usagePage || ctx.Err() != nil {
+				break
+			}
 		}
 		return errors.Join(errs...)
 	})

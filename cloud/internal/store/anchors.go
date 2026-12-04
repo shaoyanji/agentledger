@@ -113,18 +113,18 @@ type UsageEvent struct {
 	OccurredAt       time.Time
 }
 
-// PendingUsage returns up to limit billable, unreported events, oldest
-// first. Each row is reported on its own with its own time and a stable
+// PendingUsage returns up to limit billable, unreported events with id
+// greater than afterID, oldest first. Each row is reported on its own with its own time and a stable
 // identifier, so retries and late-committing rows can never be counted twice
 // or skipped, and usage lands in the billing period it happened in.
-func (s *Store) PendingUsage(ctx context.Context, metric string, limit int) ([]UsageEvent, error) {
+func (s *Store) PendingUsage(ctx context.Context, metric string, afterID int64, limit int) ([]UsageEvent, error) {
 	if limit <= 0 {
 		limit = 1000
 	}
 	rows, err := s.pool.Query(ctx, `SELECT u.id, u.org_id, o.stripe_customer_id, u.quantity, u.occurred_at
 		FROM usage_events u JOIN organizations o ON o.id = u.org_id
-		WHERE u.billable AND u.reported_at IS NULL AND u.metric = $1 AND o.stripe_customer_id IS NOT NULL
-		ORDER BY u.id LIMIT $2`, metric, limit)
+		WHERE u.billable AND u.reported_at IS NULL AND u.metric = $1 AND o.stripe_customer_id IS NOT NULL AND u.id > $3
+		ORDER BY u.id LIMIT $2`, metric, limit, afterID)
 	if err != nil {
 		return nil, err
 	}

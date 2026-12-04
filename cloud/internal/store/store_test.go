@@ -372,7 +372,7 @@ func TestSubscriptionsAndUsageReporting(t *testing.T) {
 	s := store.New(dbtest.Pool(t))
 	a := newTenant(t, s, "a@example.com")
 	_, _ = s.AppendEntries(ctx, a.org.ID, a.agent.ID, "", []store.NewEntry{entry("1", 1), entry("2", 2)}, 0)
-	if p, _ := s.PendingUsage(ctx, store.MetricEntries, 0); len(p) != 0 {
+	if p, _ := s.PendingUsage(ctx, store.MetricEntries, 0, 0); len(p) != 0 {
 		t.Fatal("no customer, nothing to report")
 	}
 	_ = s.SetStripeCustomer(ctx, a.org.ID, "cus_1")
@@ -390,12 +390,12 @@ func TestSubscriptionsAndUsageReporting(t *testing.T) {
 	if o, _ := s.Org(ctx, a.org.ID); o.Plan != "pro" {
 		t.Fatal("an older event overwrote a newer one")
 	}
-	if p, _ := s.PendingUsage(ctx, store.MetricEntries, 0); len(p) != 0 {
+	if p, _ := s.PendingUsage(ctx, store.MetricEntries, 0, 0); len(p) != 0 {
 		t.Fatalf("free-tier usage from before the subscription must never be billed: %+v", p)
 	}
 	_, _ = s.AppendEntries(ctx, a.org.ID, a.agent.ID, "", []store.NewEntry{entry("3", 1)}, 0)
 	_, _ = s.AppendEntries(ctx, a.org.ID, a.agent.ID, "", []store.NewEntry{entry("4", 1), entry("5", 1)}, 0)
-	p, _ := s.PendingUsage(ctx, store.MetricEntries, 0)
+	p, _ := s.PendingUsage(ctx, store.MetricEntries, 0, 0)
 	if len(p) != 2 || p[0].Quantity != 1 || p[1].Quantity != 2 || p[0].StripeCustomerID != "cus_1" || p[0].OccurredAt.IsZero() {
 		t.Fatalf("%+v", p)
 	}
@@ -406,11 +406,11 @@ func TestSubscriptionsAndUsageReporting(t *testing.T) {
 	gone := sub
 	gone.Status, gone.EventAt = "canceled", t0.Add(30*time.Second)
 	_ = s.ApplySubscription(ctx, gone, "free")
-	if p, _ := s.PendingUsage(ctx, store.MetricEntries, 0); len(p) != 1 || p[0].Quantity != 2 {
+	if p, _ := s.PendingUsage(ctx, store.MetricEntries, 0, 0); len(p) != 1 || p[0].Quantity != 2 {
 		t.Fatalf("paid usage lost on cancellation: %+v", p)
 	}
 	_ = s.MarkUsageReported(ctx, p[1].ID, "r2")
-	if p, _ := s.PendingUsage(ctx, store.MetricEntries, 0); len(p) != 0 {
+	if p, _ := s.PendingUsage(ctx, store.MetricEntries, 0, 0); len(p) != 0 {
 		t.Fatal("reported usage still pending")
 	}
 	if n, _ := s.UsageThisMonth(ctx, a.org.ID, store.MetricEntries); n != 5 {
