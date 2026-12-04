@@ -43,7 +43,7 @@ Tests: `cd sdk/python && python3 -m unittest discover -s tests`.
 
 ## TypeScript — [`sdk/typescript`](typescript)
 
-No runtime dependencies; uses global `fetch` (Node ≥ 18, Deno, Bun, browsers/workers).
+No runtime dependencies; uses global `fetch` and `crypto.randomUUID` (Node ≥ 20, Deno, Bun, server-side workers). Server-side only: an API key must never be shipped to a browser, and the API does not serve CORS.
 
 ```ts
 import { Client, cost, revenue, micros } from "@agentledger/client";
