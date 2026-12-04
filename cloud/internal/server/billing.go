@@ -66,6 +66,21 @@ func (s *Server) handleCheckout(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, r, err)
 		return
 	}
+	if sub, err := s.store.SubscriptionFor(r.Context(), org.ID); err == nil && sub.Active() && org.StripeCustomerID != "" {
+		// A second Checkout would start a second, separately billed
+		// subscription. Plan changes go through the Stripe portal, which
+		// updates the existing one.
+		u, err := s.billing.PortalURL(r.Context(), org.StripeCustomerID, s.appURL("/app/o/"+org.ID+"/billing"))
+		if err != nil {
+			s.internalError(w, r, err)
+			return
+		}
+		http.Redirect(w, r, u, http.StatusSeeOther)
+		return
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.internalError(w, r, err)
+		return
+	}
 	if org.StripeCustomerID == "" {
 		cus, err := s.billing.CreateCustomer(r.Context(), sessionOf(r.Context()).Email, org.ID)
 		if err != nil {
