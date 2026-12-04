@@ -254,14 +254,19 @@ Required env for live anchoring: `HEDERA_NETWORK`, `HEDERA_OPERATOR_ID`,
   price ids, `max_agents`, `entries_per_month`, `metered`. **No price is in Go source.**
 - Checkout and Customer Portal via Stripe-hosted pages (no card data touches us).
 - `POST /stripe/webhook` verifies `Stripe-Signature` (HMAC-SHA256, 5-minute tolerance,
-  constant-time compare), dedupes on event id, and mirrors
-  `customer.subscription.{created,updated,deleted}` and `checkout.session.completed`
-  into `subscriptions` / `organizations.plan`.
-- Usage: `usage_events` is the source of truth. The reporter sums unreported events
-  per org and sends one Stripe Billing Meter event per org per run with a
-  deterministic `identifier` (so a retried report is deduped by Stripe), then marks
-  those rows reported in the same transaction. Replayed (idempotent) entries are not
-  counted — the product only bills for entries it actually appended.
+  constant-time compare), re-fetches the subscription from Stripe (events are
+  unordered and only second-resolution), mirrors
+  `customer.subscription.{created,updated,deleted}` into `subscriptions` /
+  `organizations.plan`, and only then records the event id for dedupe, so a crash
+  can cause a harmless re-apply but never a lost change. Orgs with a live
+  subscription change plans through the Customer Portal, never a second Checkout.
+- Usage: `usage_events` is the source of truth. Each row is marked `billable` at
+  ingest (the org had a live subscription then). The reporter sends one Stripe
+  Billing Meter event per row, timestamped with the row's `occurred_at` and
+  identified by `agentledger-usage-<id>`, so retries are deduped by Stripe, rows that
+  commit late are never skipped, usage lands in the period it happened, and a
+  cancellation before the next run does not drop paid usage. Replayed (idempotent)
+  entries are not counted — the product only bills for entries it actually appended.
 - The Stripe client is a ~small interface over `net/http` (form-encoded REST), with a
   fake in tests. No live keys are needed to run the test suite.
 
